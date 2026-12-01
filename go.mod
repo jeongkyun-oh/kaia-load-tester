@@ -92,3 +92,8 @@ require (
 )
 
 replace github.com/ethereum/go-ethereum => github.com/kaiachain/go-ethereum v0.0.0-20260630112202-52462f69de86
+
+// Upstream zmtp only accepts a ZMTP 3.1 greeting, but the locust master
+// (libzmq) greets with 3.0, so boomer never connects. The boomer author's
+// fork downgrades to the peer's version (myzhan/gomq 60346ab4e8a9).
+replace github.com/zeromq/gomq/zmtp => github.com/myzhan/gomq/zmtp v0.0.0-20201119082129-60346ab4e8a9
