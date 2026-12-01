@@ -11,3 +11,4 @@ endef
 build:
 	mkdir -p ./build/bin
 	go build -ldflags=${LD_FLAGS} -a -o ./build/bin/klayslave ./klayslave
+	go build -o ./build/bin/perpstats ./perpstats
