@@ -799,14 +799,17 @@ func (acc *Account) PerpDepositWithGuaranteeRetry(c *ethclient.Client, token str
 	return tx
 }
 
-// NewVaultDepositCtx builds a VaultDeposit command that moves `assets` of the
-// vault's registered deposit token from the L1 owner's spot wallet into the
-// vault's perp WalletBalance, minting shares to the owner. Authorized by the
-// outer tx signature (Path A: sender == L1Owner), so no L1Signature is set.
-func (acc *Account) NewVaultDepositCtx(vault common.Address, assets *big.Int) *types.VaultDepositContext {
+// NewVaultDepositCtx builds a VaultDeposit command that moves `assets` of
+// deposit token `tokenId` from the L1 owner's spot wallet into the vault's perp
+// WalletBalance, minting shares to the owner. Authorized by the outer tx
+// signature (Path A: sender == L1Owner), so no L1Signature is set. The node
+// rejects a zero tokenId: the token is part of what the owner authorizes, so
+// the vault cannot pick another one (ASA-134 follow-up).
+func (acc *Account) NewVaultDepositCtx(vault common.Address, tokenId uint64, assets *big.Int) *types.VaultDepositContext {
 	return &types.VaultDepositContext{
 		L1Owner: acc.GetAddress(),
 		Vault:   vault,
+		TokenId: tokenId,
 		Assets:  assets,
 	}
 }
@@ -816,7 +819,7 @@ func (acc *Account) NewVaultDepositCtx(vault common.Address, assets *big.Int) *t
 // ArbDex.vaultDeposit only honors deposits authorized by the dex-command vault
 // handlers (tx-scoped VaultDepositAuth stash, DEX-2045), so this path is the
 // only way to fund a vault.
-func (acc *Account) GenVaultDepositTx(vault common.Address, assets *big.Int) (*types.Transaction, error) {
+func (acc *Account) GenVaultDepositTx(vault common.Address, tokenId uint64, assets *big.Int) (*types.Transaction, error) {
 	acc.mutex.Lock()
 	defer acc.mutex.Unlock()
 
@@ -825,7 +828,7 @@ func (acc *Account) GenVaultDepositTx(vault common.Address, assets *big.Int) (*t
 	}
 	acc.timenonce++
 
-	ctx := acc.NewVaultDepositCtx(vault, assets)
+	ctx := acc.NewVaultDepositCtx(vault, tokenId, assets)
 
 	signer := types.LatestSignerForChainID(chainID)
 	input, err := types.WrapTxAsInput(ctx)

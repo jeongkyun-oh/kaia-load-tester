@@ -91,7 +91,7 @@ require (
 	rsc.io/tmplfunc v0.0.3 // indirect
 )
 
-replace github.com/ethereum/go-ethereum => github.com/kaiachain/go-ethereum v0.0.0-20260630112202-52462f69de86
+replace github.com/ethereum/go-ethereum => github.com/kaiachain/go-ethereum v0.0.0-20261201052457-0e47bcb92e98
 
 // Upstream zmtp only accepts a ZMTP 3.1 greeting, but the locust master
 // (libzmq) greets with 3.0, so boomer never connects. The boomer author's
