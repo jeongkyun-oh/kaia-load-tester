@@ -1116,6 +1116,9 @@ func HierarchicalDistribute(accs []*Account, from *Account, value *big.Int, gasF
 
 	for i := 0; i < numChunks; i++ {
 		start := i * chunkSize
+		if start >= len(accs) {
+			break // e.g. 5 accounts in chunks of 2 fill only 3 chunks
+		}
 		end := min(start+chunkSize, len(accs))
 		chunkAccs := accs[start:end]
 
