@@ -3,13 +3,15 @@ package perpTakerTxTC
 import (
 	"math/big"
 	"testing"
+
+	"github.com/kaiachain/kaia-load-tester/testcase/perpcommon"
 )
 
 func TestTakerPriceCrosses(t *testing.T) {
-	refPrice = scaleUp(100)
-	tickSize = scaleUp(1)
-	buy := takerPrice(sideBuy)
-	sell := takerPrice(sideSell)
+	m := perpcommon.Market{ID: 1, Ref: perpcommon.ScaleUp(100), Tick: perpcommon.ScaleUp(1), Weight: 1}
+	tickSize := m.Tick
+	buy := takerPrice(m, sideBuy)
+	sell := takerPrice(m, sideSell)
 	// Taker buy must be >= taker sell so it crosses resting liquidity between them.
 	if buy.Cmp(sell) <= 0 {
 		t.Fatalf("taker buy %s must be > sell %s (crossing direction)", buy, sell)

@@ -1,0 +1,66 @@
+package perpcommon
+
+import (
+	"math/big"
+	"testing"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+)
+
+func TestPrices(t *testing.T) {
+	m := Market{ID: 1, Ref: big.NewInt(1005), Tick: big.NewInt(10), Weight: 1}
+	if m.Low().Int64() != 990 || m.High().Int64() != 1010 {
+		t.Fatalf("low=%s high=%s want 990/1010 (aligned ref 1000)", m.Low(), m.High())
+	}
+	// Resting buys stay below resting sells, move away from the touch, stay
+	// tick-aligned, and never drop below one tick.
+	for k := int64(0); k < 5; k++ {
+		b, s := m.RestingPrice(SideBuy, k), m.RestingPrice(SideSell, k)
+		if b.Cmp(s) >= 0 || new(big.Int).Mod(b, m.Tick).Sign() != 0 || new(big.Int).Mod(s, m.Tick).Sign() != 0 {
+			t.Fatalf("k=%d buy=%s sell=%s", k, b, s)
+		}
+	}
+	if p := m.RestingPrice(SideBuy, 1000); p.Cmp(m.Tick) != 0 {
+		t.Fatalf("deep buy = %s, want clamped to one tick", p)
+	}
+}
+
+func TestPickFollowsWeights(t *testing.T) {
+	defer SetMarkets(markets)
+	SetMarkets([]Market{{ID: 1, Weight: 1}, {ID: 2, Weight: 3}})
+	n := map[uint64]int{}
+	for i := 0; i < 40000; i++ {
+		n[Pick().ID]++
+	}
+	if r := float64(n[2]) / float64(n[1]); r < 2.7 || r > 3.3 {
+		t.Fatalf("pick ratio 2:1 = %.2f, want ~3 (%v)", r, n)
+	}
+}
+
+func TestTracker(t *testing.T) {
+	defer func(d time.Duration) { MinAge = d }(MinAge)
+	MinAge = time.Hour
+	owner := common.HexToAddress("0xa")
+	Track(owner, Order{ID: common.Hash{1}, At: time.Now()})
+	if _, ok := TakeOldest(owner); ok {
+		t.Fatal("an order younger than MinAge must not be taken")
+	}
+	MinAge = 0
+	for i := 2; i <= maxTracked+1; i++ {
+		Track(owner, Order{ID: common.Hash{byte(i)}, At: time.Now()})
+	}
+	o, ok := TakeOldest(owner)
+	if !ok || o.ID != (common.Hash{2}) {
+		t.Fatalf("oldest = %v %v, want hash 2 (hash 1 evicted at the cap)", o.ID, ok)
+	}
+	if TakeAll(owner, maxTracked) {
+		t.Fatal("TakeAll must wait for n orders")
+	}
+	if !TakeAll(owner, maxTracked-1) {
+		t.Fatal("TakeAll with enough orders must succeed")
+	}
+	if _, ok := TakeOldest(owner); ok {
+		t.Fatal("TakeAll must forget every order")
+	}
+}

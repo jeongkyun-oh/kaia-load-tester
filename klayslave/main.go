@@ -9,20 +9,20 @@ import (
 	"log"
 	"math/big"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/kaiachain/kaia-load-tester/klayslave/account"
 	"github.com/kaiachain/kaia-load-tester/klayslave/config"
 	"github.com/kaiachain/kaia-load-tester/klayslave/vaultsetup"
 	"github.com/kaiachain/kaia-load-tester/testcase"
-	"github.com/kaiachain/kaia-load-tester/testcase/perpHalfFillTxTC"
-	"github.com/kaiachain/kaia-load-tester/testcase/perpNoTradeTxTC"
-	"github.com/kaiachain/kaia-load-tester/testcase/perpTakerTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpVaultMMTxTC"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpcommon"
 	"github.com/myzhan/boomer"
 	"github.com/urfave/cli"
 )
@@ -77,7 +77,27 @@ func RunAction(ctx *cli.Context) {
 	createTestAccGroupsAndPrepareContracts(cfg, accGrp)
 	tasks := cfg.GetExtendedTasks()
 	initializeTasks(cfg, accGrp, tasks)
+	if n := ctx.Int("standaloneUsers"); n > 0 {
+		runStandalone(n, toBoomerTasks(tasks))
+		return
+	}
 	boomer.Run(toBoomerTasks(tasks)...)
+}
+
+// runStandalone runs the tasks with n users and no locust master, printing
+// boomer's stats to the console, until SIGINT/SIGTERM. Meant for local smoke runs.
+func runStandalone(n int, tasks []*boomer.Task) {
+	b := boomer.NewStandaloneBoomer(n, float64(n))
+	b.AddOutput(boomer.NewConsoleOutput())
+	// Registered before Run, which blocks until Quit. Notify also re-enables
+	// SIGINT when the process was started in the background with it ignored.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sig
+		b.Quit()
+	}()
+	b.Run(tasks...)
 }
 
 // TODO-kaia-load-tester: remove global variables in the tc packages
@@ -92,11 +112,24 @@ func onlyPerpTCs(cfg *config.Config) bool {
 		return false
 	}
 	for _, name := range tcs {
-		if name != perpNoTradeTxTC.Name && name != perpHalfFillTxTC.Name && name != perpVaultMMTxTC.Name && name != perpTakerTxTC.Name {
+		if !isPerpTC(name) {
 			return false
 		}
 	}
 	return true
+}
+
+// isPerpTC reports whether a test case trades perps (every perp TC is named perp*).
+func isPerpTC(name string) bool { return strings.HasPrefix(name, "perp") }
+
+// anyPerpTC reports whether any enabled test case is a perp one.
+func anyPerpTC(cfg *config.Config) bool {
+	for _, name := range cfg.GetTcStrList() {
+		if isPerpTC(name) {
+			return true
+		}
+	}
+	return false
 }
 
 // createTestAccGroupsAndPrepareContracts do every init steps before task.Init
@@ -188,23 +221,14 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 	// active account's spot wallet into its perp wallet so orders have order margin.
 	// Mirrors the spot token charging pre-work above; the accounts already hold USDT
 	// from it.
-	if cfg.InTheTcList(perpNoTradeTxTC.Name) || cfg.InTheTcList(perpHalfFillTxTC.Name) || cfg.InTheTcList(perpVaultMMTxTC.Name) || cfg.InTheTcList(perpTakerTxTC.Name) {
+	if anyPerpTC(cfg) {
 		mktId, ref, tick := cfg.GetPerpMarketId(), cfg.GetPerpRefPrice(), cfg.GetPerpTickSize()
-		if cfg.InTheTcList(perpNoTradeTxTC.Name) {
-			perpNoTradeTxTC.SetMarketId(mktId)
-			perpNoTradeTxTC.SetRefPrice(ref)
-			perpNoTradeTxTC.SetTickSize(tick)
+		ms, err := cfg.GetPerpMarkets()
+		if err != nil {
+			log.Fatalf("%v", err)
 		}
-		if cfg.InTheTcList(perpHalfFillTxTC.Name) {
-			perpHalfFillTxTC.SetMarketId(mktId)
-			perpHalfFillTxTC.SetRefPrice(ref)
-			perpHalfFillTxTC.SetTickSize(tick)
-		}
-		if cfg.InTheTcList(perpTakerTxTC.Name) {
-			perpTakerTxTC.SetMarketId(mktId)
-			perpTakerTxTC.SetRefPrice(ref)
-			perpTakerTxTC.SetTickSize(tick)
-		}
+		perpcommon.SetMarkets(ms)
+		log.Printf("Perp markets: %d (ids %v)", len(ms), perpMarketIDs(ms))
 
 		// Generous margin so orders never exhaust available balance during a run.
 		// Must not exceed each account's charged USDT spot balance.
@@ -256,6 +280,14 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 	// Set SmartContractAddress value in each packages if needed
 	setSmartContractAddressPerPackage(accGrp)
 	return localReservoirAccount
+}
+
+func perpMarketIDs(ms []perpcommon.Market) []uint64 {
+	ids := make([]uint64, len(ms))
+	for i, m := range ms {
+		ids[i] = m.ID
+	}
+	return ids
 }
 
 func initializeTasks(cfg *config.Config, accGrp *account.AccGroup, tasks []*testcase.ExtendedTask) {

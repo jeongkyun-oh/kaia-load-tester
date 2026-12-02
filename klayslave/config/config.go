@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/kaiachain/kaia-load-tester/testcase"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpcommon"
 	"github.com/urfave/cli"
 )
 
@@ -36,6 +37,7 @@ type Config struct {
 	perpMarketId uint64
 	perpRefPrice float64 // reference (~mark) price in human units
 	perpTickSize float64 // market price tick in human units
+	perpMarkets  string  // "id:ref:tick[:weight],..." (overrides the three above)
 
 	vaultExecutorCount    int
 	vaultDepositAmount    float64 // human units; scaled to 18 decimals by accessor
@@ -102,6 +104,7 @@ func (cfg *Config) setConfigsFromFlag(ctx *cli.Context) {
 	cfg.perpMarketId = ctx.Uint64("perpMarketId")
 	cfg.perpRefPrice = ctx.Float64("perpRefPrice")
 	cfg.perpTickSize = ctx.Float64("perpTickSize")
+	cfg.perpMarkets = ctx.String("perpMarkets")
 	cfg.vaultExecutorCount = ctx.Int("vaultExecutorCount")
 	cfg.vaultDepositAmount = ctx.Float64("vaultDepositAmount")
 	cfg.vaultLockupPeriod = ctx.Int64("vaultLockupPeriod")
@@ -256,6 +259,52 @@ func (cfg *Config) GetPerpTickSize() *big.Int {
 	return humanToScaled(cfg.perpTickSize)
 }
 
+// GetPerpMarkets returns the markets the perp TCs spread their orders over:
+// the -perpMarkets list, or else the single -perpMarketId/-perpRefPrice/
+// -perpTickSize market.
+func (cfg *Config) GetPerpMarkets() ([]perpcommon.Market, error) {
+	if cfg.perpMarkets == "" {
+		m := perpcommon.Market{ID: cfg.perpMarketId, Ref: cfg.GetPerpRefPrice(), Tick: cfg.GetPerpTickSize(), Weight: 1}
+		if m.Ref == nil {
+			m.Ref = perpcommon.ScaleUp(100)
+		}
+		if m.Tick == nil {
+			m.Tick = perpcommon.ScaleUp(1)
+		}
+		return []perpcommon.Market{m}, nil
+	}
+	return parsePerpMarkets(cfg.perpMarkets)
+}
+
+// parsePerpMarkets parses "id:ref:tick[:weight],..." with ref and tick in
+// human units and weight defaulting to 1.
+func parsePerpMarkets(s string) ([]perpcommon.Market, error) {
+	var ms []perpcommon.Market
+	for _, item := range strings.Split(s, ",") {
+		f := strings.Split(strings.TrimSpace(item), ":")
+		if len(f) != 3 && len(f) != 4 {
+			return nil, fmt.Errorf("perpMarkets %q: want id:ref:tick[:weight]", item)
+		}
+		id, err := strconv.ParseUint(f[0], 10, 64)
+		if err != nil || id == 0 {
+			return nil, fmt.Errorf("perpMarkets %q: bad market id", item)
+		}
+		ref, err1 := strconv.ParseFloat(f[1], 64)
+		tick, err2 := strconv.ParseFloat(f[2], 64)
+		if err1 != nil || err2 != nil || ref <= 0 || tick <= 0 {
+			return nil, fmt.Errorf("perpMarkets %q: ref and tick must be positive numbers", item)
+		}
+		w := 1
+		if len(f) == 4 {
+			if w, err = strconv.Atoi(f[3]); err != nil || w <= 0 {
+				return nil, fmt.Errorf("perpMarkets %q: weight must be a positive integer", item)
+			}
+		}
+		ms = append(ms, perpcommon.Market{ID: id, Ref: humanToScaled(ref), Tick: humanToScaled(tick), Weight: w})
+	}
+	return ms, nil
+}
+
 func (cfg *Config) GetVaultExecutorCount() int { return cfg.vaultExecutorCount }
 func (cfg *Config) GetVaultTokenId() string    { return cfg.vaultTokenId }
 
@@ -345,6 +394,8 @@ var Flags = []cli.Flag{
 	cli.StringFlag{Name: "gsrAddr", Value: "", Usage: "Address of Gasless Swap Router"},
 	cli.Uint64Flag{Name: "perpMarketId", Value: 1, Usage: "perp market id for perpNoTradeTxTC (must be pre-registered on the target L2)"},
 	cli.Float64Flag{Name: "perpRefPrice", Value: 0, Usage: "reference (~mark) price in human units for perpNoTradeTxTC; buys rest below and sells above it"},
+	cli.IntFlag{Name: "standaloneUsers", Value: 0, Usage: "run this many users without a locust master (local smoke runs); 0 = connect to the master"},
+	cli.StringFlag{Name: "perpMarkets", Value: "", Usage: "perp markets as id:ref:tick[:weight],... (e.g. 1:100:1:3,2:2000:0.5); orders are spread over them by weight. Overrides perpMarketId/perpRefPrice/perpTickSize"},
 	cli.Float64Flag{Name: "perpTickSize", Value: 0, Usage: "market price tick in human units for perpNoTradeTxTC; order prices are aligned to this (default 1.0)"},
 	cli.IntFlag{Name: "vaultExecutorCount", Value: 10, Usage: "number of executor session keys to register on the vault for perpVaultMMTxTC"},
 	cli.Float64Flag{Name: "vaultDepositAmount", Value: 0, Usage: "USDT (human units) the owner deposits into the vault as perp margin; 0 → 1e6"},

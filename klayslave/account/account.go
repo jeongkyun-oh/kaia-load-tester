@@ -863,6 +863,28 @@ func (acc *Account) NewPerpOrderCtx(marketId uint64, side uint8, price, quantity
 
 // GenNewPerpOrderTx generates a signed PerpOrder tx (mirrors GenNewOrderTx).
 func (acc *Account) GenNewPerpOrderTx(marketId uint64, side uint8, price, quantity *big.Int, tif uint8) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(acc.NewPerpOrderCtx(marketId, side, price, quantity, tif))
+}
+
+// GenPerpCancelTx cancels one perp order; orderId is the tx hash that placed
+// (or last modified) it.
+func (acc *Account) GenPerpCancelTx(marketId uint64, orderId common.Hash) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpCancelContext{L1Owner: acc.GetAddress(), MarketId: marketId, OrderId: orderId})
+}
+
+// GenPerpCancelAllTx cancels every perp order of the account in marketId (0 = all markets).
+func (acc *Account) GenPerpCancelAllTx(marketId uint64) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpCancelAllContext{L1Owner: acc.GetAddress(), MarketId: marketId})
+}
+
+// GenPerpModifyTx reprices a resting perp order. The node replaces it, so the
+// order's ID becomes the hash of the returned tx.
+func (acc *Account) GenPerpModifyTx(marketId uint64, orderId common.Hash, newPrice *big.Int) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpModifyOrderContext{L1Owner: acc.GetAddress(), MarketId: marketId, OrderId: orderId, NewPrice: newPrice})
+}
+
+// genPerpCmdTx signs a DEX command tx with the account's next time-nonce.
+func (acc *Account) genPerpCmdTx(ctx types.Serializable) (*types.Transaction, error) {
 	acc.mutex.Lock()
 	defer acc.mutex.Unlock()
 
@@ -870,8 +892,6 @@ func (acc *Account) GenNewPerpOrderTx(marketId uint64, side uint8, price, quanti
 		acc.timenonce = uint64(time.Now().UnixMilli())
 	}
 	acc.timenonce++
-
-	ctx := acc.NewPerpOrderCtx(marketId, side, price, quantity, tif)
 
 	signer := types.LatestSignerForChainID(chainID)
 	input, err := types.WrapTxAsInput(ctx)

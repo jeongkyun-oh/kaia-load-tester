@@ -6,6 +6,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/kaiachain/kaia-load-tester/klayslave/account"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpcommon"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,12 +18,12 @@ func TestGenPerpOrderTx(t *testing.T) {
 	var (
 		from     = account.NewAccount(0)
 		mkt      = uint64(7)
-		side     = sideBuy
-		price    = scaleUp(99)
-		quantity = scaleUp(1)
+		side     = perpcommon.SideBuy
+		price    = perpcommon.ScaleUp(99)
+		quantity = perpcommon.ScaleUp(1)
 	)
 
-	tx, err := from.GenNewPerpOrderTx(mkt, side, price, quantity, tifPost)
+	tx, err := from.GenNewPerpOrderTx(mkt, side, price, quantity, perpcommon.TifPost)
 	require.NoError(t, err)
 	require.NotNil(t, tx)
 	require.True(t, len(tx.Data()) > 0)
@@ -35,7 +36,7 @@ func TestGenPerpOrderTx(t *testing.T) {
 	assert.Equal(t, from.GetAddress(), decoded.L1Owner)
 	assert.Equal(t, mkt, decoded.MarketId)
 	assert.Equal(t, side, decoded.Side)
-	assert.Equal(t, tifPost, decoded.TimeInForce)
+	assert.Equal(t, perpcommon.TifPost, decoded.TimeInForce)
 	assert.Equal(t, 0, decoded.Price.Cmp(price), "price round-trip: got %s want %s", decoded.Price, price)
 	assert.Equal(t, 0, decoded.Quantity.Cmp(quantity), "quantity round-trip")
 }
@@ -62,16 +63,4 @@ func TestGenPerpDepositTx(t *testing.T) {
 	assert.Equal(t, from.GetAddress(), decoded.L1Owner)
 	assert.Equal(t, token, decoded.Token)
 	assert.Equal(t, 0, decoded.Amount.Cmp(amount), "amount round-trip")
-}
-
-// TestNoTradePricesDoNotCross asserts the buy price rests strictly below the sell
-// price (no cross) and that both are exact multiples of the tick size (accepted).
-func TestNoTradePricesDoNotCross(t *testing.T) {
-	refAligned := new(big.Int).Mul(new(big.Int).Div(refPrice, tickSize), tickSize)
-	buy := new(big.Int).Sub(refAligned, tickSize)
-	sell := new(big.Int).Add(refAligned, tickSize)
-
-	assert.Negative(t, buy.Cmp(sell), "buy (%s) must be below sell (%s)", buy, sell)
-	assert.Zero(t, new(big.Int).Mod(buy, tickSize).Sign(), "buy must be a tick multiple")
-	assert.Zero(t, new(big.Int).Mod(sell, tickSize).Sign(), "sell must be a tick multiple")
 }

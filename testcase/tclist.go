@@ -10,7 +10,10 @@ import (
 	"github.com/kaiachain/kaia-load-tester/testcase/limitOrderNoTradeTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/limitOrderTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/marketOrderTxTC"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpCancelAllTxTC"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpCancelTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpHalfFillTxTC"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpModifyTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpNoTradeTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpTakerTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpVaultMMTxTC"
@@ -134,5 +137,23 @@ var TcList = map[string]*ExtendedTask{
 		Weight: 10,
 		Fn:     cancelOrderTxTC.Run,
 		Init:   cancelOrderTxTC.Init,
+	},
+	perpCancelTxTC.Name: {
+		Name:   perpCancelTxTC.Name,
+		Weight: 10,
+		Fn:     perpCancelTxTC.Run,
+		Init:   perpCancelTxTC.Init,
+	},
+	perpModifyTxTC.Name: {
+		Name:   perpModifyTxTC.Name,
+		Weight: 10,
+		Fn:     perpModifyTxTC.Run,
+		Init:   perpModifyTxTC.Init,
+	},
+	perpCancelAllTxTC.Name: {
+		Name:   perpCancelAllTxTC.Name,
+		Weight: 10,
+		Fn:     perpCancelAllTxTC.Run,
+		Init:   perpCancelAllTxTC.Init,
 	},
 }
