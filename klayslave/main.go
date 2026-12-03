@@ -23,6 +23,7 @@ import (
 	"github.com/kaiachain/kaia-load-tester/klayslave/vaultsetup"
 	"github.com/kaiachain/kaia-load-tester/testcase"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpPositionTpslTxTC"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpTakerTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpVaultMMTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpcommon"
 	"github.com/myzhan/boomer"
@@ -150,6 +151,7 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 		}
 		perpcommon.SetMarkets(ms)
 		log.Printf("Perp markets: %d (ids %v)", len(ms), perpMarketIDs(ms))
+		perpTakerTxTC.Size, perpTakerTxTC.SweepTicks = cfg.GetPerpTaker()
 		if key, interval, shock := cfg.GetPerpOracle(); key != "" {
 			feeder := account.GetAccountFromKey(0, strings.TrimPrefix(key, "0x"))
 			log.Printf("Perp oracle: feeding %d market(s) every %v from %s (shock %+d bps at %v)",

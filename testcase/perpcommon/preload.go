@@ -231,16 +231,16 @@ func sendPlans(cli *ethclient.Client, accs []*account.Account, plans [][]planned
 
 const maxBookLevels = 100
 
-// bookLevels is how many price levels per side RestBook spreads the market
+// BookLevels is how many price levels per side RestBook spreads the market
 // over: maxBookLevels, fewer on coarse ticks so the deepest stays within 5% of
 // the reference (the price band is 10%).
-func (m Market) bookLevels() int64 {
+func (m Market) BookLevels() int64 {
 	n := new(big.Int).Div(m.Ref, m.Tick).Int64()/20 - 2
 	return max(1, min(maxBookLevels, n))
 }
 
 // RestBook rests depth 1-unit POST orders on every market, alternating bids
-// and asks over bookLevels levels from two ticks behind the touch, clear of
+// and asks over BookLevels levels from two ticks behind the touch, clear of
 // the levels the TCs rest at (touch and one behind) and cross.
 func RestBook(cli *ethclient.Client, accs []*account.Account, depth int) error {
 	plans := make([][]planned, len(accs))
@@ -248,7 +248,7 @@ func RestBook(cli *ethclient.Client, accs []*account.Account, depth int) error {
 	for _, m := range markets {
 		m := m
 		for j := 0; j < depth; j++ {
-			side, k := uint8(j%2), 2+int64(j/2)%m.bookLevels()
+			side, k := uint8(j%2), 2+int64(j/2)%m.BookLevels()
 			plans[g%len(accs)] = append(plans[g%len(accs)], planned{Order{Market: m.ID, Side: side},
 				func(acc *account.Account) (*types.Transaction, error) {
 					return acc.GenNewPerpOrderTx(m.ID, side, m.RestingPrice(side, k), ScaleUp(1), TifPost)

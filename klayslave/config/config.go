@@ -40,6 +40,8 @@ type Config struct {
 	perpMarkets          string  // "id:ref:tick[:weight],..." (overrides the three above)
 	perpPositionMarkets  int     // open a position per account in this many markets during setup
 	perpPositionSize     int64
+	perpTakerSize        int64
+	perpTakerSweepTicks  int64
 	perpDepositAmount    float64 // human units of USDT moved into each account's perp wallet
 	perpBookDepth        int
 	perpTriggers         int
@@ -117,6 +119,8 @@ func (cfg *Config) setConfigsFromFlag(ctx *cli.Context) {
 	cfg.perpMarkets = ctx.String("perpMarkets")
 	cfg.perpPositionMarkets = ctx.Int("perpPositionMarkets")
 	cfg.perpPositionSize = ctx.Int64("perpPositionSize")
+	cfg.perpTakerSize = ctx.Int64("perpTakerSize")
+	cfg.perpTakerSweepTicks = ctx.Int64("perpTakerSweepTicks")
 	cfg.perpDepositAmount = ctx.Float64("perpDepositAmount")
 	cfg.perpBookDepth = ctx.Int("perpBookDepth")
 	cfg.perpTriggers = ctx.Int("perpTriggersPerMarket")
@@ -272,8 +276,13 @@ func (cfg *Config) GetPerpRefPrice() *big.Int {
 
 // GetPerpTickSize converts the human perpTickSize flag into an 18-decimal
 // fixed-point big.Int. Returns nil when unset (0) so callers keep their default.
-func (cfg *Config) GetPerpPositionMarkets() int   { return cfg.perpPositionMarkets }
-func (cfg *Config) GetPerpPositionSize() int64    { return cfg.perpPositionSize }
+func (cfg *Config) GetPerpPositionMarkets() int { return cfg.perpPositionMarkets }
+func (cfg *Config) GetPerpPositionSize() int64  { return cfg.perpPositionSize }
+
+// GetPerpTaker returns perpTakerTxTC's order size (units) and sweep depth (ticks).
+func (cfg *Config) GetPerpTaker() (size, sweepTicks int64) {
+	return cfg.perpTakerSize, cfg.perpTakerSweepTicks
+}
 func (cfg *Config) GetPerpBookDepth() int         { return cfg.perpBookDepth }
 func (cfg *Config) GetPerpTriggersPerMarket() int { return cfg.perpTriggers }
 
@@ -438,6 +447,8 @@ var Flags = []cli.Flag{
 	cli.IntFlag{Name: "standaloneUsers", Value: 0, Usage: "run this many users without a locust master (local smoke runs); 0 = connect to the master"},
 	cli.Float64Flag{Name: "perpDepositAmount", Value: 1e9, Usage: "USDT each perp account moves into its perp wallet during setup; lower it (with -perpPositionSize/-perpPositionMarkets) to make preloaded positions liquidatable"},
 	cli.Int64Flag{Name: "perpPositionSize", Value: 100, Usage: "units of each position -perpPositionMarkets opens"},
+	cli.Int64Flag{Name: "perpTakerSize", Value: 1, Usage: "units of each perpTakerTxTC order; with -perpTakerSweepTicks a large one sweeps several book levels"},
+	cli.Int64Flag{Name: "perpTakerSweepTicks", Value: 0, Usage: "let perpTakerTxTC orders fill this many ticks past the touch (IOC/MARKET only), capped at the deepest -perpBookDepth level; 0 takes the touch only"},
 	cli.IntFlag{Name: "perpBookDepth", Value: 0, Usage: "during setup rest this many 1-unit POST orders per perp market (alternating sides, 100 levels from 2 ticks behind the touch)"},
 	cli.IntFlag{Name: "perpTriggersPerMarket", Value: 0, Usage: "during setup place this many entry triggers per perp market 2-8% from the reference (at most 90 per account)"},
 	cli.StringFlag{Name: "perpOracleKey", Value: "", Usage: "hex key of a registered oracle submitter; when set, feed every perp market's price (0x4D) every -perpOracleInterval. Run it on one slave only and only where no other feeder runs"},

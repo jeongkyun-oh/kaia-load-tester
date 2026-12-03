@@ -25,7 +25,20 @@ const (
 )
 
 // takerTifs is the set of order types this TC randomly chooses from each Run.
-var takerTifs = []uint8{tifGTC, tifIOC, tifMarket}
+// A sweep leaves GTC out: its remainder would rest past the touch and shift
+// the levels every other perp TC prices against.
+var (
+	takerTifs = []uint8{tifGTC, tifIOC, tifMarket}
+	sweepTifs = []uint8{tifIOC, tifMarket}
+)
+
+// Size is the units of each taker order and SweepTicks how many ticks past
+// the touch it may fill (0 = the touch only), capped at the deepest level
+// perpcommon.RestBook rests at. Set them during setup, before Run.
+var (
+	Size       int64 = 1
+	SweepTicks int64
+)
 
 // Perp order side (see core/types dex_perp.go).
 const (
@@ -62,11 +75,14 @@ func Init(accs []*account.Account, endpoint string, _ *big.Int) {
 // takerPrice crosses the touch: a taker BUY posts one tick ABOVE the aligned
 // reference (lifting a resting ask there), a taker SELL one tick BELOW (hitting a
 // resting bid). This is the opposite of the maker (perpNoTradeTxTC) convention.
-func takerPrice(m perpcommon.Market, side uint8) *big.Int {
+// ticks > 0 reaches that many ticks further into the resting side, up to the
+// deepest level RestBook fills.
+func takerPrice(m perpcommon.Market, side uint8, ticks int64) *big.Int {
+	ticks = min(ticks, 1+m.BookLevels())
 	if side == sideBuy {
-		return m.High()
+		return m.RestingPrice(sideSell, ticks)
 	}
-	return m.Low()
+	return m.RestingPrice(sideBuy, ticks)
 }
 
 func Run() {
@@ -78,11 +94,15 @@ func Run() {
 
 	from := accGrp[atomic.AddUint32(&cursor, 1)%uint32(nAcc)]
 	side := uint8(rand.Intn(2))
-	tif := takerTifs[rand.Intn(len(takerTifs))]
+	tifs := takerTifs
+	if SweepTicks > 0 {
+		tifs = sweepTifs
+	}
+	tif := tifs[rand.Intn(len(tifs))]
 	m := perpcommon.Pick()
 	marketId := m.ID
-	price := takerPrice(m, side)
-	quantity := perpcommon.ScaleUp(1)
+	price := takerPrice(m, side, SweepTicks)
+	quantity := perpcommon.ScaleUp(Size)
 
 	start := boomer.Now()
 	tx, err := from.GenNewPerpOrderTx(marketId, side, price, quantity, tif)

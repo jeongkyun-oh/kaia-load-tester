@@ -138,7 +138,7 @@ func TestBookLevels(t *testing.T) {
 		{Market{Ref: ScaleUp(100), Tick: cent}, 100},
 		{Market{Ref: ScaleUp(2), Tick: ScaleUp(1)}, 1},
 	} {
-		n := c.m.bookLevels()
+		n := c.m.BookLevels()
 		deep := c.m.RestingPrice(SideBuy, 1+n) // last level RestBook uses
 		if n != c.want || (c.m.Ref.Cmp(ScaleUp(10)) > 0 && deep.Cmp(c.m.Away(-1000)) <= 0) {
 			t.Fatalf("ref %v tick %v: levels %d (want %d), deepest bid %v", c.m.Ref, c.m.Tick, n, c.want, deep)
