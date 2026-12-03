@@ -80,9 +80,7 @@ func Pick() Market {
 	return markets[len(markets)-1]
 }
 
-func (m Market) aligned() *big.Int {
-	return new(big.Int).Mul(new(big.Int).Div(m.Ref, m.Tick), m.Tick)
-}
+func (m Market) aligned() *big.Int { return m.Away(0) }
 
 // Low is one tick below the tick-aligned reference: where makers bid and
 // taker sells cross.
@@ -218,10 +216,15 @@ func RunTrigger(name string, from *account.Account, slots int, gen func() (Order
 	}
 }
 
-// Away is the tick-aligned price bps basis points from the reference
-// (negative bps is below it).
+// fedBps is how far (bps) the built-in oracle feeder has walked prices from
+// the references; every price here follows it, so orders stay inside the
+// price band through a shock. It stays 0 when another feeder runs.
+var fedBps atomic.Int64
+
+// Away is the tick-aligned price bps basis points from the reference as the
+// feeder has moved it (negative bps is below it).
 func (m Market) Away(bps int64) *big.Int {
-	p := new(big.Int).Mul(m.Ref, big.NewInt(10000+bps))
+	p := new(big.Int).Mul(m.Ref, big.NewInt(10000+fedBps.Load()+bps))
 	p.Div(p, big.NewInt(10000))
 	return p.Mul(p.Div(p, m.Tick), m.Tick)
 }

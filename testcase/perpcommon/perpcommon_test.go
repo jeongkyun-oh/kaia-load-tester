@@ -91,3 +91,29 @@ func TestEvictTrigger(t *testing.T) {
 		t.Fatal("1+1 slots fit after the eviction freed 2")
 	}
 }
+
+func TestOracleFeed(t *testing.T) {
+	off := int64(0)
+	for i := 0; i < 10; i++ {
+		off = stepToward(off, -100, oracleStepBps)
+	}
+	if off != -100 || stepToward(50, 0, oracleStepBps) != 10 {
+		t.Fatalf("walk ended at %d, want -100", off)
+	}
+
+	defer SetMarkets(markets)
+	var ms []Market
+	for id := uint64(1); id <= 70; id++ {
+		ms = append(ms, Market{ID: id, Ref: ScaleUp(100), Tick: ScaleUp(1), Weight: 1})
+	}
+	SetMarkets(ms)
+	fedBps.Store(-500)
+	defer fedBps.Store(0)
+	if l := ms[0].Low(); l.Cmp(ScaleUp(94)) != 0 {
+		t.Fatalf("Low after the feed moved -5%% = %s, want 94 (one tick under 95)", l)
+	}
+	bs := oracleBatches()
+	if len(bs) != 2 || len(bs[0]) != 64 || len(bs[1]) != 6 || bs[1][5].MarketID != 70 || bs[0][0].IndexPrice.Cmp(ScaleUp(95)) != 0 {
+		t.Fatalf("batches: %d [%d %d]", len(bs), len(bs[0]), len(bs[1]))
+	}
+}

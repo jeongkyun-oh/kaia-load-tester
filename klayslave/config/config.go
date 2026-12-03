@@ -39,6 +39,14 @@ type Config struct {
 	perpTickSize        float64 // market price tick in human units
 	perpMarkets         string  // "id:ref:tick[:weight],..." (overrides the three above)
 	perpPositionMarkets int     // open a position per account in this many markets during setup
+	perpPositionSize    int64
+	perpDepositAmount   float64 // human units of USDT moved into each account's perp wallet
+	perpBookDepth       int
+	perpTriggers        int
+	perpOracleKey       string
+	perpOracleInterval  time.Duration
+	perpOracleShockBps  int64
+	perpOracleShockAt   time.Duration
 
 	vaultExecutorCount    int
 	vaultDepositAmount    float64 // human units; scaled to 18 decimals by accessor
@@ -107,6 +115,14 @@ func (cfg *Config) setConfigsFromFlag(ctx *cli.Context) {
 	cfg.perpTickSize = ctx.Float64("perpTickSize")
 	cfg.perpMarkets = ctx.String("perpMarkets")
 	cfg.perpPositionMarkets = ctx.Int("perpPositionMarkets")
+	cfg.perpPositionSize = ctx.Int64("perpPositionSize")
+	cfg.perpDepositAmount = ctx.Float64("perpDepositAmount")
+	cfg.perpBookDepth = ctx.Int("perpBookDepth")
+	cfg.perpTriggers = ctx.Int("perpTriggersPerMarket")
+	cfg.perpOracleKey = ctx.String("perpOracleKey")
+	cfg.perpOracleInterval = ctx.Duration("perpOracleInterval")
+	cfg.perpOracleShockBps = ctx.Int64("perpOracleShockBps")
+	cfg.perpOracleShockAt = ctx.Duration("perpOracleShockAfter")
 	cfg.vaultExecutorCount = ctx.Int("vaultExecutorCount")
 	cfg.vaultDepositAmount = ctx.Float64("vaultDepositAmount")
 	cfg.vaultLockupPeriod = ctx.Int64("vaultLockupPeriod")
@@ -254,7 +270,20 @@ func (cfg *Config) GetPerpRefPrice() *big.Int {
 
 // GetPerpTickSize converts the human perpTickSize flag into an 18-decimal
 // fixed-point big.Int. Returns nil when unset (0) so callers keep their default.
-func (cfg *Config) GetPerpPositionMarkets() int { return cfg.perpPositionMarkets }
+func (cfg *Config) GetPerpPositionMarkets() int   { return cfg.perpPositionMarkets }
+func (cfg *Config) GetPerpPositionSize() int64    { return cfg.perpPositionSize }
+func (cfg *Config) GetPerpBookDepth() int         { return cfg.perpBookDepth }
+func (cfg *Config) GetPerpTriggersPerMarket() int { return cfg.perpTriggers }
+
+// GetPerpDepositAmount is the 18-decimal USDT moved into each account's perp
+// wallet during setup.
+func (cfg *Config) GetPerpDepositAmount() *big.Int { return humanToScaled(cfg.perpDepositAmount) }
+
+// GetPerpOracle returns the oracle feeder settings; key is empty when the
+// load tester should not feed prices.
+func (cfg *Config) GetPerpOracle() (key string, interval time.Duration, shockBps int64, shockAfter time.Duration) {
+	return cfg.perpOracleKey, cfg.perpOracleInterval, cfg.perpOracleShockBps, cfg.perpOracleShockAt
+}
 
 func (cfg *Config) GetPerpTickSize() *big.Int {
 	if cfg.perpTickSize <= 0 {
@@ -399,7 +428,15 @@ var Flags = []cli.Flag{
 	cli.Uint64Flag{Name: "perpMarketId", Value: 1, Usage: "perp market id for perpNoTradeTxTC (must be pre-registered on the target L2)"},
 	cli.Float64Flag{Name: "perpRefPrice", Value: 0, Usage: "reference (~mark) price in human units for perpNoTradeTxTC; buys rest below and sells above it"},
 	cli.IntFlag{Name: "standaloneUsers", Value: 0, Usage: "run this many users without a locust master (local smoke runs); 0 = connect to the master"},
-	cli.IntFlag{Name: "perpPositionMarkets", Value: 0, Usage: "during setup give each perp account a 100-unit position (half long, half short) in each of the first N perp markets; perpPositionTpslTxTC needs N >= 1"},
+	cli.Float64Flag{Name: "perpDepositAmount", Value: 1e9, Usage: "USDT each perp account moves into its perp wallet during setup; lower it (with -perpPositionSize/-perpPositionMarkets) to make preloaded positions liquidatable"},
+	cli.Int64Flag{Name: "perpPositionSize", Value: 100, Usage: "units of each position -perpPositionMarkets opens"},
+	cli.IntFlag{Name: "perpBookDepth", Value: 0, Usage: "during setup rest this many 1-unit POST orders per perp market (alternating sides, 100 levels from 2 ticks behind the touch)"},
+	cli.IntFlag{Name: "perpTriggersPerMarket", Value: 0, Usage: "during setup place this many entry triggers per perp market 2-8% from the reference (at most 90 per account)"},
+	cli.StringFlag{Name: "perpOracleKey", Value: "", Usage: "hex key of a registered oracle submitter; when set, feed every perp market's price (0x4D) every -perpOracleInterval. Run it on one slave only and only where no other feeder runs"},
+	cli.DurationFlag{Name: "perpOracleInterval", Value: 250 * time.Millisecond, Usage: "oracle feed interval (about one block)"},
+	cli.Int64Flag{Name: "perpOracleShockBps", Value: 0, Usage: "walk the fed price this many bps from the reference (e.g. -1500), 40 bps per feed, to induce liquidations"},
+	cli.DurationFlag{Name: "perpOracleShockAfter", Value: time.Minute, Usage: "when the oracle shock starts, from feeder start"},
+	cli.IntFlag{Name: "perpPositionMarkets", Value: 0, Usage: "during setup give each perp account a -perpPositionSize position (half long, half short) in each of the first N perp markets; perpPositionTpslTxTC needs N >= 1"},
 	cli.StringFlag{Name: "perpMarkets", Value: "", Usage: "perp markets as id:ref:tick[:weight],... (e.g. 1:100:1:3,2:2000:0.5); orders are spread over them by weight. Overrides perpMarketId/perpRefPrice/perpTickSize"},
 	cli.Float64Flag{Name: "perpTickSize", Value: 0, Usage: "market price tick in human units for perpNoTradeTxTC; order prices are aligned to this (default 1.0)"},
 	cli.IntFlag{Name: "vaultExecutorCount", Value: 10, Usage: "number of executor session keys to register on the vault for perpVaultMMTxTC"},

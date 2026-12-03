@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/kaiachain/kaia-load-tester/klayslave/account"
@@ -231,9 +232,18 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 		perpcommon.SetMarkets(ms)
 		log.Printf("Perp markets: %d (ids %v)", len(ms), perpMarketIDs(ms))
 
-		// Generous margin so orders never exhaust available balance during a run.
-		// Must not exceed each account's charged USDT spot balance.
-		perpDepositAmount := new(big.Int).Mul(big.NewInt(1e9), big.NewInt(1e18))
+		// Feed first: orders and positions need a fresh oracle price.
+		if key, interval, shockBps, shockAfter := cfg.GetPerpOracle(); key != "" {
+			feeder := account.GetAccountFromKey(0, strings.TrimPrefix(key, "0x"))
+			log.Printf("Perp oracle: feeding %d market(s) every %v from %s (shock %+d bps after %v)",
+				len(ms), interval, feeder.GetAddress().Hex(), shockBps, shockAfter)
+			go perpcommon.RunOracle(cfg.GetGCli(), feeder, interval, perpcommon.Shock{Bps: shockBps, After: shockAfter})
+			time.Sleep(2 * interval)
+		}
+
+		// Generous by default so orders never exhaust available balance during a
+		// run. Must not exceed each account's charged USDT spot balance.
+		perpDepositAmount := cfg.GetPerpDepositAmount()
 		accs := accGrp.GetValidAccGrp()
 		log.Printf("Start perp-depositing USDT to %d test account(s)", len(accs))
 		var wg sync.WaitGroup
@@ -249,11 +259,22 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 		log.Printf("Finished perp-depositing USDT to %d test account(s)", len(accs))
 
 		if n := cfg.GetPerpPositionMarkets(); n > 0 {
+			perpcommon.PositionSize = cfg.GetPerpPositionSize()
 			if err := perpcommon.OpenPositions(cfg.GetGCli(), accs, n); err != nil {
 				log.Fatalf("%v", err)
 			}
 		} else if cfg.InTheTcList(perpPositionTpslTxTC.Name) {
 			log.Fatalf("%s needs -perpPositionMarkets >= 1", perpPositionTpslTxTC.Name)
+		}
+		if n := cfg.GetPerpBookDepth(); n > 0 {
+			if err := perpcommon.RestBook(cfg.GetGCli(), accs, n); err != nil {
+				log.Fatalf("%v", err)
+			}
+		}
+		if n := cfg.GetPerpTriggersPerMarket(); n > 0 {
+			if err := perpcommon.RestTriggers(cfg.GetGCli(), accs, n); err != nil {
+				log.Fatalf("%v", err)
+			}
 		}
 
 		// perpVaultMMTxTC needs an on-chain PerpVault plus a set of registered executor

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"math/big"
+	"math/rand"
 	"sync"
 	"time"
 
@@ -176,4 +177,120 @@ func waitAll(cli *ethclient.Client, txs []*types.Transaction) ([]*types.Receipt,
 		rs = append(rs, r)
 	}
 	return rs, nil
+}
+
+// planned is one setup order: gen builds its tx for the account it is planned on.
+type planned struct {
+	Order
+	gen func(*account.Account) (*types.Transaction, error)
+}
+
+// sendPlans sends plans[i] from accs[i] in order, waits for every tx, and
+// returns the orders placed with their IDs set and how many the engine
+// refused (PerpFailedOrders entries in the receipts).
+func sendPlans(cli *ethclient.Client, accs []*account.Account, plans [][]planned) (map[*account.Account][]Order, int, error) {
+	idx := map[*account.Account]int{}
+	for i, acc := range accs {
+		idx[acc] = i
+	}
+	var mu sync.Mutex
+	placed := map[*account.Account][]Order{}
+	receipts, err := forEach(accs, func(acc *account.Account) ([]*types.Receipt, error) {
+		var txs []*types.Transaction
+		var os []Order
+		for _, p := range plans[idx[acc]] {
+			tx, err := p.gen(acc)
+			if err == nil {
+				_, err = acc.SendTx(cli, tx)
+			}
+			if err != nil {
+				return nil, err
+			}
+			o := p.Order
+			o.ID, o.At = tx.Hash(), time.Now()
+			txs, os = append(txs, tx), append(os, o)
+		}
+		rs, err := waitAll(cli, txs)
+		mu.Lock()
+		placed[acc] = os
+		mu.Unlock()
+		return rs, err
+	})
+	refused := 0
+	for _, r := range receipts {
+		for _, l := range r.Logs {
+			if l.Address == types.DexAddress && len(l.Topics) > 0 && l.Topics[0] == perptypes.TopicPerpFailedOrders {
+				if fs, err := perptypes.DecodePerpFailedOrders(l.Data); err == nil {
+					refused += len(fs)
+				}
+			}
+		}
+	}
+	return placed, refused, err
+}
+
+// bookLevels is how many price levels per side RestBook spreads over.
+const bookLevels = 100
+
+// RestBook rests depth 1-unit POST orders on every market, alternating bids
+// and asks over bookLevels levels from two ticks behind the touch, clear of
+// the levels the TCs rest at (touch and one behind) and cross.
+func RestBook(cli *ethclient.Client, accs []*account.Account, depth int) error {
+	plans := make([][]planned, len(accs))
+	g := 0
+	for _, m := range markets {
+		m := m
+		for j := 0; j < depth; j++ {
+			side, k := uint8(j%2), int64(2+(j/2)%bookLevels)
+			plans[g%len(accs)] = append(plans[g%len(accs)], planned{Order{Market: m.ID, Side: side},
+				func(acc *account.Account) (*types.Transaction, error) {
+					return acc.GenNewPerpOrderTx(m.ID, side, m.RestingPrice(side, k), ScaleUp(1), TifPost)
+				}})
+			g++
+		}
+	}
+	_, refused, err := sendPlans(cli, accs, plans)
+	if err != nil {
+		return fmt.Errorf("perp book: %w", err)
+	}
+	log.Printf("Perp book: rested %d order(s) per market over %d market(s); %d refused", depth, len(markets), refused)
+	return nil
+}
+
+// RestTriggers places n entry triggers per market 2-8% from the reference,
+// at most TriggerBudget per account, and tracks them so the trigger TCs
+// rotate them out rather than overflow the node's per-account cap.
+func RestTriggers(cli *ethclient.Client, accs []*account.Account, n int) error {
+	if total := n * len(markets); total > TriggerBudget*len(accs) {
+		return fmt.Errorf("perp triggers: %d triggers need %d accounts at %d each, have %d",
+			total, (total+TriggerBudget-1)/TriggerBudget, TriggerBudget, len(accs))
+	}
+	plans := make([][]planned, len(accs))
+	g := 0
+	for _, m := range markets {
+		m := m
+		for j := 0; j < n; j++ {
+			side, bps := uint8(rand.Intn(2)), FarBps()
+			if rand.Intn(2) == 0 {
+				bps = -bps
+			}
+			p := m.Away(bps)
+			plans[g%len(accs)] = append(plans[g%len(accs)], planned{Order{Market: m.ID, Side: side},
+				func(acc *account.Account) (*types.Transaction, error) {
+					return acc.GenPerpTriggerTx(m.ID, side, p, ScaleUp(1), p)
+				}})
+			g++
+		}
+	}
+	placed, refused, err := sendPlans(cli, accs, plans)
+	if err != nil {
+		return fmt.Errorf("perp triggers: %w", err)
+	}
+	for acc, os := range placed {
+		for _, o := range os {
+			TrackTrigger(acc.GetAddress(), o, 1)
+		}
+	}
+	log.Printf("Perp triggers: placed %d per market over %d market(s); %d refused", n, len(markets), refused)
+	return nil
 }

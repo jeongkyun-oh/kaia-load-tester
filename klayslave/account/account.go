@@ -908,6 +908,12 @@ func (acc *Account) GenPerpSetLeverageTx(marketId uint64, leverage uint8) (*type
 	return acc.genPerpCmdTx(&types.PerpSetLeverageContext{L1Owner: acc.GetAddress(), MarketId: marketId, Leverage: leverage})
 }
 
+// GenPerpOracleBatchTx submits index / CEX perp prices for several markets;
+// the account must be a registered oracle submitter.
+func (acc *Account) GenPerpOracleBatchTx(entries []types.PerpOraclePriceBatchUpdateEntry) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpOraclePriceBatchUpdateContext{L1Owner: acc.GetAddress(), Entries: entries})
+}
+
 // genPerpCmdTx signs a DEX command tx with the account's next time-nonce.
 func (acc *Account) genPerpCmdTx(ctx types.Serializable) (*types.Transaction, error) {
 	acc.mutex.Lock()
