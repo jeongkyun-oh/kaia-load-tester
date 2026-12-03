@@ -34,7 +34,7 @@ func TestAddBlock(t *testing.T) {
 		BuyFee: big.NewInt(0), SellFee: big.NewInt(0), QuoteAmount: big.NewInt(1)}
 	liqTrade := *trade
 	liqTrade.IsLiquidation = true
-	rejects := perptypes.PerpFailedOrders{{OrderID: "a", Reason: 3}, {OrderID: "b", Reason: 3}, {OrderID: "c", Reason: 7}}
+	rejects := perptypes.PerpFailedOrders{{OrderID: "a", Reason: 3}, {OrderID: "b", Reason: 3}, {OrderID: "c", Reason: 7}, {OrderID: "e", Reason: 14}}
 	sysRejects := perptypes.PerpFailedOrders{{OrderID: "d", Reason: 5}}
 	triggered := perptypes.PerpOrderIDs{"x", "y"}
 	liq := &perptypes.PerpLiquidationLog{MarketID: 1, Phase: 2, Price: big.NewInt(1), Quantity: big.NewInt(1)}
@@ -81,7 +81,8 @@ func TestAddBlock(t *testing.T) {
 		t.Errorf("triggered=%d liq=%v decodeErrs=%d", s.triggered, s.liqByPhase, s.decodeErrs)
 	}
 	out := s.String()
-	for _, want := range []string{"rejects user: 3 [InvalidPrice:2 MaxLeverage:1]", "system: 1 [ReduceOnly:1]", "PerpOrder", "decodeErrors=1"} {
+	for _, want := range []string{"rejects user: 3 [InvalidPrice:2 MaxLeverage:1]", "system: 1 [ReduceOnly:1]",
+		"auto-cancels user: 1 [ParentCancelled:1]", "PerpOrder", "decodeErrors=1"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("summary missing %q:\n%s", want, out)
 		}

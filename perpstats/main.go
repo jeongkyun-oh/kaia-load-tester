@@ -47,8 +47,7 @@ var cmdNames = map[byte]string{
 	types.DexCommandVaultDeposit:               "VaultDeposit",
 }
 
-// failReasons names perptypes.PerpFailReason values (19-21 postdate the
-// pinned geth module, so they are listed here rather than referenced).
+// failReasons names perptypes.PerpFailReason values by code.
 var failReasons = []string{
 	"Unknown", "InsufficientMargin", "InsufficientBalance", "InvalidPrice", "InvalidQuantity",
 	"ReduceOnly", "PostOnly", "MaxLeverage", "MaxOI", "MarketNotActive",
@@ -56,6 +55,11 @@ var failReasons = []string{
 	"PreLiquidation", "MarketClosed", "MaxPosition", "OrderInactive", "VaultNotionalCap",
 	"TriggerCapExceeded", "ReduceOnlyOverflowCancelled",
 }
+
+// autoCancels are PerpFailedOrders reasons that report the engine tidying up
+// a placed order (its position closed, its OCO sibling or parent went, a
+// reduce-only overflow), not a rejected placement.
+var autoCancels = map[uint8]bool{12: true, 13: true, 14: true, 21: true}
 
 type cmdStat struct{ ok, failed uint64 }
 
@@ -220,7 +224,8 @@ func (s *stats) String() string {
 		fmt.Fprintf(&b, "  cmd 0x%02x %-26s ok=%d failed=%d\n", c, name, s.cmds[c].ok, s.cmds[c].failed)
 	}
 
-	fmt.Fprintf(&b, "  rejects user: %s  system: %s\n", s.rejectLine(false), s.rejectLine(true))
+	fmt.Fprintf(&b, "  rejects user: %s  system: %s\n", s.rejectLine(false, false), s.rejectLine(true, false))
+	fmt.Fprintf(&b, "  auto-cancels user: %s  system: %s\n", s.rejectLine(false, true), s.rejectLine(true, true))
 	fmt.Fprintf(&b, "  fills=%d (liquidation=%d) triggered=%d canceled=%d completed=%d\n",
 		s.fills, s.liqFills, s.triggered, s.canceled, s.completed)
 	fmt.Fprintf(&b, "  liquidations market=%d vault=%d adl=%d adlLogs=%d",
@@ -231,12 +236,13 @@ func (s *stats) String() string {
 	return b.String()
 }
 
-// rejectLine renders "total [reason:count ...]" for one source.
-func (s *stats) rejectLine(internal bool) string {
+// rejectLine renders "total [reason:count ...]" for one source, over either
+// the auto-cancel reasons or the rest.
+func (s *stats) rejectLine(internal, auto bool) string {
 	var total uint64
 	var reasons []int
 	for k, n := range s.rejects {
-		if k.internal == internal {
+		if k.internal == internal && autoCancels[k.reason] == auto {
 			total += n
 			reasons = append(reasons, int(k.reason))
 		}
