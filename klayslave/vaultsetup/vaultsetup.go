@@ -94,7 +94,7 @@ func Deploy(cli *ethclient.Client, owner *account.Account, tokenId, name, symbol
 	// a direct EVM call to deposit() always reverts "vault deposit: unauthorized".
 	// Submit a VaultDeposit dex command instead (Path A: outer tx signed by the
 	// owner, gas-free like every dex-command tx).
-	depTx, err := owner.GenVaultDepositTx(proxyAddr, deposit)
+	depTx, err := owner.GenVaultDepositTx(proxyAddr, tid.Uint64(), deposit)
 	if err != nil {
 		return common.Address{}, nil, fmt.Errorf("vault deposit: %w", err)
 	}
