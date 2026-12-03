@@ -93,12 +93,20 @@ func TestEvictTrigger(t *testing.T) {
 }
 
 func TestOracleFeed(t *testing.T) {
-	off := int64(0)
-	for i := 0; i < 10; i++ {
-		off = stepToward(off, -100, oracleStepBps)
+	// The walk depends on wall time alone: every slave given the same At and
+	// interval gets the same offset at the same instant.
+	at, iv := time.Unix(1_000, 0), 250*time.Millisecond
+	s := Shock{Bps: -100, At: at}
+	for _, c := range []struct {
+		after time.Duration
+		want  int64
+	}{{-time.Millisecond, 0}, {0, -40}, {249 * time.Millisecond, -40}, {iv, -80}, {time.Hour, -100}} {
+		if got := s.offset(at.Add(c.after), iv); got != c.want {
+			t.Fatalf("offset %v after At = %d, want %d", c.after, got, c.want)
+		}
 	}
-	if off != -100 || stepToward(50, 0, oracleStepBps) != 10 {
-		t.Fatalf("walk ended at %d, want -100", off)
+	if (Shock{At: at}).offset(at.Add(time.Hour), iv) != 0 || stepToward(50, 0, oracleStepBps) != 10 {
+		t.Fatal("no shock must not move the price")
 	}
 
 	defer SetMarkets(markets)

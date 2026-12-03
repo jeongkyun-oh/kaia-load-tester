@@ -150,12 +150,15 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 		}
 		perpcommon.SetMarkets(ms)
 		log.Printf("Perp markets: %d (ids %v)", len(ms), perpMarketIDs(ms))
-		if key, interval, shockBps, shockAfter := cfg.GetPerpOracle(); key != "" {
+		if key, interval, shock := cfg.GetPerpOracle(); key != "" {
 			feeder := account.GetAccountFromKey(0, strings.TrimPrefix(key, "0x"))
-			log.Printf("Perp oracle: feeding %d market(s) every %v from %s (shock %+d bps after %v)",
-				len(ms), interval, feeder.GetAddress().Hex(), shockBps, shockAfter)
-			go perpcommon.RunOracle(cfg.GetGCli(), feeder, interval, perpcommon.Shock{Bps: shockBps, After: shockAfter})
+			log.Printf("Perp oracle: feeding %d market(s) every %v from %s (shock %+d bps at %v)",
+				len(ms), interval, feeder.GetAddress().Hex(), shock.Bps, shock.At.Format(time.TimeOnly))
+			go perpcommon.RunOracle(cfg.GetGCli(), feeder, interval, shock)
 			time.Sleep(2 * interval)
+		} else if shock.Bps != 0 {
+			log.Printf("Perp oracle: following a %+d bps shock at %v", shock.Bps, shock.At.Format(time.TimeOnly))
+			go perpcommon.RunOracle(nil, nil, interval, shock)
 		}
 	}
 

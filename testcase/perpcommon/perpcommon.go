@@ -216,9 +216,9 @@ func RunTrigger(name string, from *account.Account, slots int, gen func() (Order
 	}
 }
 
-// fedBps is how far (bps) the built-in oracle feeder has walked prices from
-// the references; every price here follows it, so orders stay inside the
-// price band through a shock. It stays 0 when another feeder runs.
+// fedBps is how far (bps) the oracle shock has walked prices from the
+// references (RunOracle keeps it, feeding or only following); every price
+// here follows it, so orders stay inside the price band through a shock.
 var fedBps atomic.Int64
 
 // Away is the tick-aligned price bps basis points from the reference as the

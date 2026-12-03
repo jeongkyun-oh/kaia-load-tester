@@ -10,30 +10,41 @@ import (
 	"github.com/kaiachain/kaia-load-tester/klayslave/account"
 )
 
-// Shock moves the fed price Bps basis points away from the reference, starting
-// After the feeder starts.
+// Shock moves the fed price Bps basis points away from the reference, walking
+// from At.
 type Shock struct {
-	Bps   int64
-	After time.Duration
+	Bps int64
+	At  time.Time
 }
 
-// oracleStepBps is how far the fed price walks per tick during a shock: under
-// the engine's 0.5% per-update mark step cap and far under its 10% index
+// oracleStepBps is how far the fed price walks per interval during a shock:
+// under the engine's 0.5% per-update mark step cap and far under its 10% index
 // deviation cap, so no tick is refused and the mark tracks the walk.
 const oracleStepBps = 40
 
-// RunOracle feeds every configured market's index and CEX perp price from
-// feeder once per interval, 64 markets per 0x4D batch, until the process
-// exits. The price is the reference, walked toward the shock target once the
-// shock is due. feeder must be a registered oracle submitter, and nothing else
-// may feed these markets meanwhile.
+// offset is the fed price's distance (bps) from the reference at t: 0 before
+// At, then oracleStepBps further per interval until Bps. It depends on wall
+// time alone, so slaves given the same At price alike without talking.
+func (s Shock) offset(t time.Time, interval time.Duration) int64 {
+	if s.Bps == 0 || t.Before(s.At) {
+		return 0
+	}
+	steps := int64(t.Sub(s.At)/interval) + 1
+	return stepToward(0, s.Bps, steps*oracleStepBps)
+}
+
+// RunOracle tracks the shock offset every interval, which every price helper
+// here follows, until the process exits. With a feeder it also sends every
+// configured market's index and CEX perp price at that offset, 64 markets per
+// 0x4D batch; feeder must be a registered oracle submitter and the only one
+// feeding these markets. Without one (nil) it only follows: run it on the
+// other slaves of a shock run, with the same At, so their orders stay inside
+// the price band.
 func RunOracle(cli *ethclient.Client, feeder *account.Account, interval time.Duration, shock Shock) {
-	start := time.Now()
-	var off int64 // current offset from the reference, bps
 	for range time.Tick(interval) {
-		if shock.Bps != 0 && time.Since(start) >= shock.After {
-			off = stepToward(off, shock.Bps, oracleStepBps)
-			fedBps.Store(off)
+		fedBps.Store(shock.offset(time.Now(), interval))
+		if feeder == nil {
+			continue
 		}
 		for _, entries := range oracleBatches() {
 			tx, err := feeder.GenPerpOracleBatchTx(entries)
