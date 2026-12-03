@@ -117,3 +117,23 @@ func TestOracleFeed(t *testing.T) {
 		t.Fatalf("batches: %d [%d %d]", len(bs), len(bs[0]), len(bs[1]))
 	}
 }
+
+// TestBookLevels checks RestBook's deepest level stays inside the 10% price
+// band on coarse and fine ticks.
+func TestBookLevels(t *testing.T) {
+	cent := new(big.Int).Div(ScaleUp(1), big.NewInt(100))
+	for _, c := range []struct {
+		m    Market
+		want int64
+	}{
+		{Market{Ref: ScaleUp(100), Tick: ScaleUp(1)}, 3},
+		{Market{Ref: ScaleUp(100), Tick: cent}, 100},
+		{Market{Ref: ScaleUp(2), Tick: ScaleUp(1)}, 1},
+	} {
+		n := c.m.bookLevels()
+		deep := c.m.RestingPrice(SideBuy, 1+n) // last level RestBook uses
+		if n != c.want || (c.m.Ref.Cmp(ScaleUp(10)) > 0 && deep.Cmp(c.m.Away(-1000)) <= 0) {
+			t.Fatalf("ref %v tick %v: levels %d (want %d), deepest bid %v", c.m.Ref, c.m.Tick, n, c.want, deep)
+		}
+	}
+}

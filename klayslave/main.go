@@ -141,6 +141,24 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 		return nil
 	}
 
+	// Feed before charging: orders and positions need a fresh oracle price, and
+	// other slaves sharing this chain wait for this log line before starting.
+	if anyPerpTC(cfg) {
+		ms, err := cfg.GetPerpMarkets()
+		if err != nil {
+			log.Fatalf("%v", err)
+		}
+		perpcommon.SetMarkets(ms)
+		log.Printf("Perp markets: %d (ids %v)", len(ms), perpMarketIDs(ms))
+		if key, interval, shockBps, shockAfter := cfg.GetPerpOracle(); key != "" {
+			feeder := account.GetAccountFromKey(0, strings.TrimPrefix(key, "0x"))
+			log.Printf("Perp oracle: feeding %d market(s) every %v from %s (shock %+d bps after %v)",
+				len(ms), interval, feeder.GetAddress().Hex(), shockBps, shockAfter)
+			go perpcommon.RunOracle(cfg.GetGCli(), feeder, interval, perpcommon.Shock{Bps: shockBps, After: shockAfter})
+			time.Sleep(2 * interval)
+		}
+	}
+
 	// 1. Import global reservoir Account and create local reservoir account
 	globalReservoirAccount := account.GetAccountFromKey(0, cfg.GetRichWalletPrivateKey())
 	localReservoirAccount := account.NewAccount(0)
@@ -225,21 +243,6 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 	// from it.
 	if anyPerpTC(cfg) {
 		mktId, ref, tick := cfg.GetPerpMarketId(), cfg.GetPerpRefPrice(), cfg.GetPerpTickSize()
-		ms, err := cfg.GetPerpMarkets()
-		if err != nil {
-			log.Fatalf("%v", err)
-		}
-		perpcommon.SetMarkets(ms)
-		log.Printf("Perp markets: %d (ids %v)", len(ms), perpMarketIDs(ms))
-
-		// Feed first: orders and positions need a fresh oracle price.
-		if key, interval, shockBps, shockAfter := cfg.GetPerpOracle(); key != "" {
-			feeder := account.GetAccountFromKey(0, strings.TrimPrefix(key, "0x"))
-			log.Printf("Perp oracle: feeding %d market(s) every %v from %s (shock %+d bps after %v)",
-				len(ms), interval, feeder.GetAddress().Hex(), shockBps, shockAfter)
-			go perpcommon.RunOracle(cfg.GetGCli(), feeder, interval, perpcommon.Shock{Bps: shockBps, After: shockAfter})
-			time.Sleep(2 * interval)
-		}
 
 		// Generous by default so orders never exhaust available balance during a
 		// run. Must not exceed each account's charged USDT spot balance.

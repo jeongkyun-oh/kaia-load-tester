@@ -229,8 +229,15 @@ func sendPlans(cli *ethclient.Client, accs []*account.Account, plans [][]planned
 	return placed, refused, err
 }
 
-// bookLevels is how many price levels per side RestBook spreads over.
+// bookLevels is how many price levels per side RestBook spreads over, fewer
+// on coarse-tick markets so the deepest stays within 5% of the reference
+// (the price band is 10%).
 const bookLevels = 100
+
+func (m Market) bookLevels() int64 {
+	n := new(big.Int).Div(m.Ref, m.Tick).Int64()/20 - 2
+	return max(1, min(bookLevels, n))
+}
 
 // RestBook rests depth 1-unit POST orders on every market, alternating bids
 // and asks over bookLevels levels from two ticks behind the touch, clear of
@@ -241,7 +248,7 @@ func RestBook(cli *ethclient.Client, accs []*account.Account, depth int) error {
 	for _, m := range markets {
 		m := m
 		for j := 0; j < depth; j++ {
-			side, k := uint8(j%2), int64(2+(j/2)%bookLevels)
+			side, k := uint8(j%2), 2+int64(j/2)%m.bookLevels()
 			plans[g%len(accs)] = append(plans[g%len(accs)], planned{Order{Market: m.ID, Side: side},
 				func(acc *account.Account) (*types.Transaction, error) {
 					return acc.GenNewPerpOrderTx(m.ID, side, m.RestingPrice(side, k), ScaleUp(1), TifPost)
