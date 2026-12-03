@@ -167,6 +167,69 @@ func TakeAll(owner common.Address, n int) bool {
 	return true
 }
 
+// TriggerBudget is how many of the node's 100 per-account trigger slots the
+// trigger TCs keep live per account; at the budget they cancel their oldest
+// placement instead of adding one.
+var TriggerBudget = 90
+
+type trigger struct {
+	Order
+	slots int
+}
+
+var triggers = map[common.Address][]trigger{}
+
+// TrackTrigger records a placement holding slots of the owner's trigger cap.
+func TrackTrigger(owner common.Address, o Order, slots int) {
+	trackMu.Lock()
+	defer trackMu.Unlock()
+	triggers[owner] = append(triggers[owner], trigger{o, slots})
+}
+
+// EvictTrigger removes and returns the owner's oldest placement if adding
+// slots more would exceed TriggerBudget and it is at least MinAge old.
+func EvictTrigger(owner common.Address, slots int) (Order, bool) {
+	trackMu.Lock()
+	defer trackMu.Unlock()
+	ts, used := triggers[owner], 0
+	for _, t := range ts {
+		used += t.slots
+	}
+	if used+slots <= TriggerBudget || len(ts) == 0 || time.Since(ts[0].At) < MinAge {
+		return Order{}, false
+	}
+	triggers[owner] = ts[1:]
+	return ts[0].Order, true
+}
+
+// RunTrigger is the Run body of the trigger TCs: at the account's budget it
+// cancels its oldest trigger placement, otherwise it sends the one gen builds
+// (gen fills Market and Side; the ID is the tx hash) and tracks its slots.
+func RunTrigger(name string, from *account.Account, slots int, gen func() (Order, *types.Transaction, error)) {
+	if o, ok := EvictTrigger(from.GetAddress(), slots); ok {
+		tx, err := from.GenPerpCancelTx(o.Market, o.ID)
+		Send("SendPerpCancelTx", from, tx, err)
+		return
+	}
+	o, tx, err := gen()
+	if Send(name, from, tx, err) {
+		o.ID, o.At = tx.Hash(), time.Now()
+		TrackTrigger(from.GetAddress(), o, slots)
+	}
+}
+
+// Away is the tick-aligned price bps basis points from the reference
+// (negative bps is below it).
+func (m Market) Away(bps int64) *big.Int {
+	p := new(big.Int).Mul(m.Ref, big.NewInt(10000+bps))
+	p.Div(p, big.NewInt(10000))
+	return p.Mul(p.Div(p, m.Tick), m.Tick)
+}
+
+// FarBps is a random distance of 2-8% from the reference: far enough that a
+// trigger placed there rests without firing while the mark stays near it.
+func FarBps() int64 { return 200 + rand.Int63n(600) }
+
 // Shared sender state for the TCs built on this package.
 var (
 	initOnce sync.Once

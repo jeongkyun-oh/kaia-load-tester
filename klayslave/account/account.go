@@ -883,6 +883,31 @@ func (acc *Account) GenPerpModifyTx(marketId uint64, orderId common.Hash, newPri
 	return acc.genPerpCmdTx(&types.PerpModifyOrderContext{L1Owner: acc.GetAddress(), MarketId: marketId, OrderId: orderId, NewPrice: newPrice})
 }
 
+// GenPerpTriggerTx places a standalone (entry, not reduce-only) stop-limit
+// order that rests in the trigger book until the mark crosses triggerPrice.
+func (acc *Account) GenPerpTriggerTx(marketId uint64, side uint8, price, quantity, triggerPrice *big.Int) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpTriggerOrderContext{L1Owner: acc.GetAddress(), MarketId: marketId, Side: side,
+		Price: price, Quantity: quantity, TriggerPrice: triggerPrice})
+}
+
+// GenPerpTriggerBatchTx places an OTOCO batch: orders[0] is the entry, the
+// rest are its reduce-only TP/SL children.
+func (acc *Account) GenPerpTriggerBatchTx(marketId uint64, orders []*types.PerpTriggerBatchEntry) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpTriggerBatchContext{L1Owner: acc.GetAddress(), MarketId: marketId, Orders: orders})
+}
+
+// GenPerpPositionTpslTx attaches a position-level TP or SL; side must close
+// the account's open position in marketId.
+func (acc *Account) GenPerpPositionTpslTx(marketId uint64, side, tpslType uint8, price, triggerPrice *big.Int) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpPositionTpslContext{L1Owner: acc.GetAddress(), MarketId: marketId, Side: side,
+		TpslType: tpslType, Price: price, TriggerPrice: triggerPrice})
+}
+
+// GenPerpSetLeverageTx sets the account's leverage in marketId.
+func (acc *Account) GenPerpSetLeverageTx(marketId uint64, leverage uint8) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpSetLeverageContext{L1Owner: acc.GetAddress(), MarketId: marketId, Leverage: leverage})
+}
+
 // genPerpCmdTx signs a DEX command tx with the account's next time-nonce.
 func (acc *Account) genPerpCmdTx(ctx types.Serializable) (*types.Transaction, error) {
 	acc.mutex.Lock()

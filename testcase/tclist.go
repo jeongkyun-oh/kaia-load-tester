@@ -15,7 +15,11 @@ import (
 	"github.com/kaiachain/kaia-load-tester/testcase/perpHalfFillTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpModifyTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpNoTradeTxTC"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpOtocoTxTC"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpPositionTpslTxTC"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpSetLeverageTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpTakerTxTC"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpTriggerTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpVaultMMTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/sessionTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/singleLimitOrderTxTC"
@@ -155,5 +159,29 @@ var TcList = map[string]*ExtendedTask{
 		Weight: 10,
 		Fn:     perpCancelAllTxTC.Run,
 		Init:   perpCancelAllTxTC.Init,
+	},
+	perpTriggerTxTC.Name: {
+		Name:   perpTriggerTxTC.Name,
+		Weight: 10,
+		Fn:     perpTriggerTxTC.Run,
+		Init:   perpTriggerTxTC.Init,
+	},
+	perpOtocoTxTC.Name: {
+		Name:   perpOtocoTxTC.Name,
+		Weight: 10,
+		Fn:     perpOtocoTxTC.Run,
+		Init:   perpOtocoTxTC.Init,
+	},
+	perpPositionTpslTxTC.Name: {
+		Name:   perpPositionTpslTxTC.Name,
+		Weight: 10,
+		Fn:     perpPositionTpslTxTC.Run,
+		Init:   perpPositionTpslTxTC.Init,
+	},
+	perpSetLeverageTxTC.Name: {
+		Name:   perpSetLeverageTxTC.Name,
+		Weight: 10,
+		Fn:     perpSetLeverageTxTC.Run,
+		Init:   perpSetLeverageTxTC.Init,
 	},
 }

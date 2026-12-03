@@ -21,6 +21,7 @@ import (
 	"github.com/kaiachain/kaia-load-tester/klayslave/config"
 	"github.com/kaiachain/kaia-load-tester/klayslave/vaultsetup"
 	"github.com/kaiachain/kaia-load-tester/testcase"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpPositionTpslTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpVaultMMTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpcommon"
 	"github.com/myzhan/boomer"
@@ -246,6 +247,14 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 		}
 		wg.Wait()
 		log.Printf("Finished perp-depositing USDT to %d test account(s)", len(accs))
+
+		if n := cfg.GetPerpPositionMarkets(); n > 0 {
+			if err := perpcommon.OpenPositions(cfg.GetGCli(), accs, n); err != nil {
+				log.Fatalf("%v", err)
+			}
+		} else if cfg.InTheTcList(perpPositionTpslTxTC.Name) {
+			log.Fatalf("%s needs -perpPositionMarkets >= 1", perpPositionTpslTxTC.Name)
+		}
 
 		// perpVaultMMTxTC needs an on-chain PerpVault plus a set of registered executor
 		// session keys before it can run: deploy the vault, deposit owner margin into

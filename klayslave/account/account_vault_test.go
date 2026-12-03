@@ -68,3 +68,43 @@ func TestGenPerpOrderMgmtTxs(t *testing.T) {
 		t.Fatalf("modify round-trip: %+v err=%v", m, err)
 	}
 }
+
+// TestGenPerpTriggerTxs checks the trigger / OTOCO / position TP-SL / leverage
+// commands carry their prefix and a payload the node decodes strictly.
+func TestGenPerpTriggerTxs(t *testing.T) {
+	SetChainID(big.NewInt(2018))
+	acc := NewAccount(0)
+	p, q := big.NewInt(1e18), big.NewInt(1e18)
+	batch := []*types.PerpTriggerBatchEntry{
+		{Side: 0, Price: p, Quantity: q, TimeInForce: 2},
+		{Side: 1, Price: big.NewInt(2e18), TriggerPrice: big.NewInt(2e18), TpslType: 1, IsReduceOnly: true},
+	}
+	var (
+		trig  types.PerpTriggerOrderContext
+		bat   types.PerpTriggerBatchContext
+		tpsl  types.PerpPositionTpslContext
+		lever types.PerpSetLeverageContext
+	)
+	for _, c := range []struct {
+		prefix byte
+		gen    func() (*types.Transaction, error)
+		into   interface{ Deserialize([]byte) error }
+	}{
+		{types.DexCommandPerpTriggerOrder, func() (*types.Transaction, error) { return acc.GenPerpTriggerTx(3, 0, p, q, p) }, &trig},
+		{types.DexCommandPerpTriggerBatch, func() (*types.Transaction, error) { return acc.GenPerpTriggerBatchTx(3, batch) }, &bat},
+		{types.DexCommandPerpPositionTpsl, func() (*types.Transaction, error) { return acc.GenPerpPositionTpslTx(3, 1, 1, p, p) }, &tpsl},
+		{types.DexCommandPerpSetLeverage, func() (*types.Transaction, error) { return acc.GenPerpSetLeverageTx(3, 5) }, &lever},
+	} {
+		tx, err := c.gen()
+		if err != nil || tx.Data()[0] != c.prefix {
+			t.Fatalf("prefix %x: err=%v", c.prefix, err)
+		}
+		if err := c.into.Deserialize(tx.Data()[1:]); err != nil {
+			t.Fatalf("prefix %x: %v", c.prefix, err)
+		}
+	}
+	if trig.TriggerPrice.Cmp(p) != 0 || trig.IsReduceOnly || len(bat.Orders) != 2 || !bat.Orders[1].IsReduceOnly ||
+		tpsl.TpslType != 1 || tpsl.Side != 1 || lever.Leverage != 5 || lever.L1Owner != acc.GetAddress() {
+		t.Fatalf("round-trip: %+v %+v %+v %+v", trig, bat, tpsl, lever)
+	}
+}

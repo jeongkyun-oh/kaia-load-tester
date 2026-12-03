@@ -64,3 +64,30 @@ func TestTracker(t *testing.T) {
 		t.Fatal("TakeAll must forget every order")
 	}
 }
+
+func TestAway(t *testing.T) {
+	m := Market{ID: 1, Ref: ScaleUp(100), Tick: new(big.Int).Div(ScaleUp(1), big.NewInt(100))}
+	if got, want := m.Away(250), ScaleUp(10250); got.Cmp(new(big.Int).Div(want, big.NewInt(100))) != 0 {
+		t.Fatalf("Away(250) = %s, want 102.5", got)
+	}
+	if m.Away(-500).Cmp(ScaleUp(95)) != 0 {
+		t.Fatalf("Away(-500) = %s, want 95", m.Away(-500))
+	}
+}
+
+func TestEvictTrigger(t *testing.T) {
+	defer func(d time.Duration, b int) { MinAge, TriggerBudget = d, b }(MinAge, TriggerBudget)
+	MinAge, TriggerBudget = 0, 3
+	owner := common.HexToAddress("0xb")
+	TrackTrigger(owner, Order{ID: common.Hash{1}, At: time.Now()}, 2)
+	if _, ok := EvictTrigger(owner, 1); ok {
+		t.Fatal("2+1 slots fit a budget of 3")
+	}
+	TrackTrigger(owner, Order{ID: common.Hash{2}, At: time.Now()}, 1)
+	if o, ok := EvictTrigger(owner, 1); !ok || o.ID != (common.Hash{1}) {
+		t.Fatalf("evict = %v %v, want the oldest (hash 1)", o.ID, ok)
+	}
+	if _, ok := EvictTrigger(owner, 1); ok {
+		t.Fatal("1+1 slots fit after the eviction freed 2")
+	}
+}

@@ -34,10 +34,11 @@ type Config struct {
 	gsrAddress       string
 
 	// perp (perpNoTradeTxTC)
-	perpMarketId uint64
-	perpRefPrice float64 // reference (~mark) price in human units
-	perpTickSize float64 // market price tick in human units
-	perpMarkets  string  // "id:ref:tick[:weight],..." (overrides the three above)
+	perpMarketId        uint64
+	perpRefPrice        float64 // reference (~mark) price in human units
+	perpTickSize        float64 // market price tick in human units
+	perpMarkets         string  // "id:ref:tick[:weight],..." (overrides the three above)
+	perpPositionMarkets int     // open a position per account in this many markets during setup
 
 	vaultExecutorCount    int
 	vaultDepositAmount    float64 // human units; scaled to 18 decimals by accessor
@@ -105,6 +106,7 @@ func (cfg *Config) setConfigsFromFlag(ctx *cli.Context) {
 	cfg.perpRefPrice = ctx.Float64("perpRefPrice")
 	cfg.perpTickSize = ctx.Float64("perpTickSize")
 	cfg.perpMarkets = ctx.String("perpMarkets")
+	cfg.perpPositionMarkets = ctx.Int("perpPositionMarkets")
 	cfg.vaultExecutorCount = ctx.Int("vaultExecutorCount")
 	cfg.vaultDepositAmount = ctx.Float64("vaultDepositAmount")
 	cfg.vaultLockupPeriod = ctx.Int64("vaultLockupPeriod")
@@ -252,6 +254,8 @@ func (cfg *Config) GetPerpRefPrice() *big.Int {
 
 // GetPerpTickSize converts the human perpTickSize flag into an 18-decimal
 // fixed-point big.Int. Returns nil when unset (0) so callers keep their default.
+func (cfg *Config) GetPerpPositionMarkets() int { return cfg.perpPositionMarkets }
+
 func (cfg *Config) GetPerpTickSize() *big.Int {
 	if cfg.perpTickSize <= 0 {
 		return nil
@@ -395,6 +399,7 @@ var Flags = []cli.Flag{
 	cli.Uint64Flag{Name: "perpMarketId", Value: 1, Usage: "perp market id for perpNoTradeTxTC (must be pre-registered on the target L2)"},
 	cli.Float64Flag{Name: "perpRefPrice", Value: 0, Usage: "reference (~mark) price in human units for perpNoTradeTxTC; buys rest below and sells above it"},
 	cli.IntFlag{Name: "standaloneUsers", Value: 0, Usage: "run this many users without a locust master (local smoke runs); 0 = connect to the master"},
+	cli.IntFlag{Name: "perpPositionMarkets", Value: 0, Usage: "during setup give each perp account a 100-unit position (half long, half short) in each of the first N perp markets; perpPositionTpslTxTC needs N >= 1"},
 	cli.StringFlag{Name: "perpMarkets", Value: "", Usage: "perp markets as id:ref:tick[:weight],... (e.g. 1:100:1:3,2:2000:0.5); orders are spread over them by weight. Overrides perpMarketId/perpRefPrice/perpTickSize"},
 	cli.Float64Flag{Name: "perpTickSize", Value: 0, Usage: "market price tick in human units for perpNoTradeTxTC; order prices are aligned to this (default 1.0)"},
 	cli.IntFlag{Name: "vaultExecutorCount", Value: 10, Usage: "number of executor session keys to register on the vault for perpVaultMMTxTC"},
