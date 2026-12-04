@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/kaiachain/kaia-load-tester/klayslave/account"
 	"github.com/kaiachain/kaia-load-tester/klayslave/clipool"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpcommon"
 	"github.com/myzhan/boomer"
 )
 
@@ -37,34 +38,7 @@ var (
 	cliPool  clipool.ClientPool
 
 	cursor uint32
-
-	// See perpNoTradeTxTC for the meaning of these; they are set from the shared
-	// -perpMarketId / -perpRefPrice / -perpTickSize flags in main.go.
-	marketId uint64 = 1
-	refPrice        = scaleUp(100)
-	tickSize        = scaleUp(1)
 )
-
-// SetMarketId overrides the target perp market id (from the -perpMarketId flag).
-func SetMarketId(id uint64) {
-	marketId = id
-}
-
-// SetRefPrice overrides the reference (mark) price (from the -perpRefPrice flag).
-// Ignored when p is nil or non-positive.
-func SetRefPrice(p *big.Int) {
-	if p != nil && p.Sign() > 0 {
-		refPrice = p
-	}
-}
-
-// SetTickSize overrides the market's price tick (from the -perpTickSize flag).
-// Ignored when p is nil or non-positive.
-func SetTickSize(p *big.Int) {
-	if p != nil && p.Sign() > 0 {
-		tickSize = p
-	}
-}
 
 func Init(accs []*account.Account, endpoint string, _ *big.Int) {
 	endPoint = endpoint
@@ -104,14 +78,14 @@ func Run() {
 	var (
 		idx      = atomic.AddUint32(&cursor, 1) % uint32(nAcc)
 		from     = accGrp[idx]
-		quantity = scaleUp(1)
+		quantity = perpcommon.ScaleUp(1)
 		side     = accountSide(idx)
 		role     = rand.Intn(2)
-
-		refAligned = new(big.Int).Mul(new(big.Int).Div(refPrice, tickSize), tickSize)
-		low        = new(big.Int).Sub(refAligned, tickSize)
-		high       = new(big.Int).Add(refAligned, tickSize)
-		price      *big.Int
+		m        = perpcommon.Pick()
+		marketId = m.ID
+		low      = m.Low()
+		high     = m.High()
+		price    *big.Int
 	)
 
 	switch {
@@ -142,10 +116,6 @@ func Run() {
 	}
 
 	boomer.RecordSuccess("http", "SendHalfFillPerpOrderTx"+" to "+endPoint, elapsed, int64(10))
-}
-
-func scaleUp(x int64) *big.Int {
-	return new(big.Int).Mul(big.NewInt(x), big.NewInt(1e18))
 }
 
 // accountSide pins an account (by its slot index) to a single order side: even

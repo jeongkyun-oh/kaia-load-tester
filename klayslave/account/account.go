@@ -863,6 +863,59 @@ func (acc *Account) NewPerpOrderCtx(marketId uint64, side uint8, price, quantity
 
 // GenNewPerpOrderTx generates a signed PerpOrder tx (mirrors GenNewOrderTx).
 func (acc *Account) GenNewPerpOrderTx(marketId uint64, side uint8, price, quantity *big.Int, tif uint8) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(acc.NewPerpOrderCtx(marketId, side, price, quantity, tif))
+}
+
+// GenPerpCancelTx cancels one perp order; orderId is the tx hash that placed
+// (or last modified) it.
+func (acc *Account) GenPerpCancelTx(marketId uint64, orderId common.Hash) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpCancelContext{L1Owner: acc.GetAddress(), MarketId: marketId, OrderId: orderId})
+}
+
+// GenPerpCancelAllTx cancels every perp order of the account in marketId (0 = all markets).
+func (acc *Account) GenPerpCancelAllTx(marketId uint64) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpCancelAllContext{L1Owner: acc.GetAddress(), MarketId: marketId})
+}
+
+// GenPerpModifyTx reprices a resting perp order. The node replaces it, so the
+// order's ID becomes the hash of the returned tx.
+func (acc *Account) GenPerpModifyTx(marketId uint64, orderId common.Hash, newPrice *big.Int) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpModifyOrderContext{L1Owner: acc.GetAddress(), MarketId: marketId, OrderId: orderId, NewPrice: newPrice})
+}
+
+// GenPerpTriggerTx places a standalone (entry, not reduce-only) stop-limit
+// order that rests in the trigger book until the mark crosses triggerPrice.
+func (acc *Account) GenPerpTriggerTx(marketId uint64, side uint8, price, quantity, triggerPrice *big.Int) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpTriggerOrderContext{L1Owner: acc.GetAddress(), MarketId: marketId, Side: side,
+		Price: price, Quantity: quantity, TriggerPrice: triggerPrice})
+}
+
+// GenPerpTriggerBatchTx places an OTOCO batch: orders[0] is the entry, the
+// rest are its reduce-only TP/SL children.
+func (acc *Account) GenPerpTriggerBatchTx(marketId uint64, orders []*types.PerpTriggerBatchEntry) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpTriggerBatchContext{L1Owner: acc.GetAddress(), MarketId: marketId, Orders: orders})
+}
+
+// GenPerpPositionTpslTx attaches a position-level TP or SL; side must close
+// the account's open position in marketId.
+func (acc *Account) GenPerpPositionTpslTx(marketId uint64, side, tpslType uint8, price, triggerPrice *big.Int) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpPositionTpslContext{L1Owner: acc.GetAddress(), MarketId: marketId, Side: side,
+		TpslType: tpslType, Price: price, TriggerPrice: triggerPrice})
+}
+
+// GenPerpSetLeverageTx sets the account's leverage in marketId.
+func (acc *Account) GenPerpSetLeverageTx(marketId uint64, leverage uint8) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpSetLeverageContext{L1Owner: acc.GetAddress(), MarketId: marketId, Leverage: leverage})
+}
+
+// GenPerpOracleBatchTx submits index / CEX perp prices for several markets;
+// the account must be a registered oracle submitter.
+func (acc *Account) GenPerpOracleBatchTx(entries []types.PerpOraclePriceBatchUpdateEntry) (*types.Transaction, error) {
+	return acc.genPerpCmdTx(&types.PerpOraclePriceBatchUpdateContext{L1Owner: acc.GetAddress(), Entries: entries})
+}
+
+// genPerpCmdTx signs a DEX command tx with the account's next time-nonce.
+func (acc *Account) genPerpCmdTx(ctx types.Serializable) (*types.Transaction, error) {
 	acc.mutex.Lock()
 	defer acc.mutex.Unlock()
 
@@ -870,8 +923,6 @@ func (acc *Account) GenNewPerpOrderTx(marketId uint64, side uint8, price, quanti
 		acc.timenonce = uint64(time.Now().UnixMilli())
 	}
 	acc.timenonce++
-
-	ctx := acc.NewPerpOrderCtx(marketId, side, price, quantity, tif)
 
 	signer := types.LatestSignerForChainID(chainID)
 	input, err := types.WrapTxAsInput(ctx)
@@ -1116,6 +1167,9 @@ func HierarchicalDistribute(accs []*Account, from *Account, value *big.Int, gasF
 
 	for i := 0; i < numChunks; i++ {
 		start := i * chunkSize
+		if start >= len(accs) {
+			break // e.g. 5 accounts in chunks of 2 fill only 3 chunks
+		}
 		end := min(start+chunkSize, len(accs))
 		chunkAccs := accs[start:end]
 
