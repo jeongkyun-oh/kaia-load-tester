@@ -184,6 +184,17 @@ func TrackTrigger(owner common.Address, o Order, slots int) {
 	triggers[owner] = append(triggers[owner], trigger{o, slots})
 }
 
+// triggerSlots is how many trigger slots the owner's tracked placements hold.
+func triggerSlots(owner common.Address) int {
+	trackMu.Lock()
+	defer trackMu.Unlock()
+	n := 0
+	for _, t := range triggers[owner] {
+		n += t.slots
+	}
+	return n
+}
+
 // EvictTrigger removes and returns the owner's oldest placement if adding
 // slots more would exceed TriggerBudget and it is at least MinAge old.
 func EvictTrigger(owner common.Address, slots int) (Order, bool) {

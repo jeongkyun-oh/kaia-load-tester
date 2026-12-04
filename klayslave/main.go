@@ -279,8 +279,18 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 				log.Fatalf("%v", err)
 			}
 		}
+		var full map[uint64]int
 		if n := cfg.GetPerpTriggersPerMarket(); n > 0 {
-			if err := perpcommon.RestTriggers(cfg.GetGCli(), accs, n); err != nil {
+			var err error
+			if full, err = perpcommon.RestTriggers(cfg.GetGCli(), accs, n); err != nil {
+				log.Fatalf("%v", err)
+			}
+		}
+		if n := cfg.GetPerpPositionTpslPerMarket(); n > 0 {
+			if cfg.GetPerpPositionMarkets() == 0 {
+				log.Fatalf("-perpPositionTpslPerMarket needs -perpPositionMarkets >= 1")
+			}
+			if err := perpcommon.RestPositionTpsl(cfg.GetGCli(), accs, n, full); err != nil {
 				log.Fatalf("%v", err)
 			}
 		}

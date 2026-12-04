@@ -44,6 +44,7 @@ type Config struct {
 	perpTakerSweepTicks  int64
 	perpDepositAmount    float64 // human units of USDT moved into each account's perp wallet
 	perpBookDepth        int
+	perpPositionTpsl     int
 	perpTriggers         int
 	perpOracleKey        string
 	perpOracleInterval   time.Duration
@@ -124,6 +125,7 @@ func (cfg *Config) setConfigsFromFlag(ctx *cli.Context) {
 	cfg.perpDepositAmount = ctx.Float64("perpDepositAmount")
 	cfg.perpBookDepth = ctx.Int("perpBookDepth")
 	cfg.perpTriggers = ctx.Int("perpTriggersPerMarket")
+	cfg.perpPositionTpsl = ctx.Int("perpPositionTpslPerMarket")
 	cfg.perpOracleKey = ctx.String("perpOracleKey")
 	cfg.perpOracleInterval = ctx.Duration("perpOracleInterval")
 	cfg.perpOracleShockBps = ctx.Int64("perpOracleShockBps")
@@ -283,8 +285,9 @@ func (cfg *Config) GetPerpPositionSize() int64  { return cfg.perpPositionSize }
 func (cfg *Config) GetPerpTaker() (size, sweepTicks int64) {
 	return cfg.perpTakerSize, cfg.perpTakerSweepTicks
 }
-func (cfg *Config) GetPerpBookDepth() int         { return cfg.perpBookDepth }
-func (cfg *Config) GetPerpTriggersPerMarket() int { return cfg.perpTriggers }
+func (cfg *Config) GetPerpBookDepth() int             { return cfg.perpBookDepth }
+func (cfg *Config) GetPerpTriggersPerMarket() int     { return cfg.perpTriggers }
+func (cfg *Config) GetPerpPositionTpslPerMarket() int { return cfg.perpPositionTpsl }
 
 // GetPerpDepositAmount is the 18-decimal USDT moved into each account's perp
 // wallet during setup.
@@ -451,6 +454,7 @@ var Flags = []cli.Flag{
 	cli.Int64Flag{Name: "perpTakerSweepTicks", Value: 0, Usage: "let perpTakerTxTC orders fill this many ticks past the touch (IOC/MARKET only), capped at the deepest -perpBookDepth level; 0 takes the touch only"},
 	cli.IntFlag{Name: "perpBookDepth", Value: 0, Usage: "during setup rest this many 1-unit POST orders per perp market (alternating sides, 100 levels from 2 ticks behind the touch)"},
 	cli.IntFlag{Name: "perpTriggersPerMarket", Value: 0, Usage: "during setup place this many entry triggers per perp market 2-8% from the reference (at most 90 per account)"},
+	cli.IntFlag{Name: "perpPositionTpslPerMarket", Value: 0, Usage: "during setup place this many position TP/SLs per perp market from the accounts holding a position there (needs -perpPositionMarkets), plus one per entry trigger -perpTriggersPerMarket had refused at the market's 15,000 unreserved cap; only these fill a market from 15,000 to its 20,000 trigger cap"},
 	cli.StringFlag{Name: "perpOracleKey", Value: "", Usage: "hex key of a registered oracle submitter; when set, feed every perp market's price (0x4D) every -perpOracleInterval. Run it on one slave only and only where no other feeder runs"},
 	cli.DurationFlag{Name: "perpOracleInterval", Value: 250 * time.Millisecond, Usage: "oracle feed interval (about one block)"},
 	cli.Int64Flag{Name: "perpOracleShockBps", Value: 0, Usage: "walk the fed price this many bps from the reference (e.g. -1500), 40 bps per -perpOracleInterval, to induce liquidations; give it to every slave, non-feeding ones then move their order prices along"},

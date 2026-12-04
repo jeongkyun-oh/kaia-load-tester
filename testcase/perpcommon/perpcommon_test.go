@@ -145,3 +145,29 @@ func TestBookLevels(t *testing.T) {
 		}
 	}
 }
+
+// TestTpslPlans checks the reserved-band preload spreads over holders within
+// their remaining budget and reports what does not fit.
+func TestTpslPlans(t *testing.T) {
+	defer SetMarkets(markets)
+	defer func(b int) { TriggerBudget = b }(TriggerBudget)
+	SetMarkets([]Market{{ID: 1, Weight: 1}, {ID: 2, Weight: 1}})
+	TriggerBudget = 3
+	a, b, c := common.HexToAddress("0xc1"), common.HexToAddress("0xc2"), common.HexToAddress("0xc3")
+	positions[a] = []Position{{Market: 1, Long: true}, {Market: 2, Long: false}}
+	positions[b] = []Position{{Market: 1, Long: false}}
+	defer delete(positions, a)
+	defer delete(positions, b)
+	TrackTrigger(a, Order{ID: common.Hash{0xc1}}, 1) // a has 2 slots left
+	defer delete(triggers, a)
+
+	// Market 1 wants 2+2: a takes 2 (its room), b 2. Market 2 wants 2: only a
+	// holds it and has no room left, so both are short. c holds nothing.
+	plans, short := tpslPlans([]common.Address{a, b, c}, 2, map[uint64]int{1: 2})
+	if len(plans[0]) != 2 || len(plans[1]) != 2 || len(plans[2]) != 0 || short != 2 {
+		t.Fatalf("plans %d/%d/%d short %d, want 2/2/0 short 2", len(plans[0]), len(plans[1]), len(plans[2]), short)
+	}
+	if plans[0][0].Side != SideSell || plans[1][0].Side != SideBuy {
+		t.Fatal("a TP/SL must close its position: sell a long, buy a short")
+	}
+}

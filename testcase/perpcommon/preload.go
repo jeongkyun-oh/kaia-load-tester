@@ -186,9 +186,9 @@ type planned struct {
 }
 
 // sendPlans sends plans[i] from accs[i] in order, waits for every tx, and
-// returns the orders placed with their IDs set and how many the engine
-// refused (PerpFailedOrders entries in the receipts).
-func sendPlans(cli *ethclient.Client, accs []*account.Account, plans [][]planned) (map[*account.Account][]Order, int, error) {
+// returns the orders sent with their IDs set and, by ID, the reason for each
+// one the engine refused (a PerpFailedOrders entry in its receipt).
+func sendPlans(cli *ethclient.Client, accs []*account.Account, plans [][]planned) (map[*account.Account][]Order, map[common.Hash]perptypes.PerpFailReason, error) {
 	idx := map[*account.Account]int{}
 	for i, acc := range accs {
 		idx[acc] = i
@@ -216,12 +216,12 @@ func sendPlans(cli *ethclient.Client, accs []*account.Account, plans [][]planned
 		mu.Unlock()
 		return rs, err
 	})
-	refused := 0
+	refused := map[common.Hash]perptypes.PerpFailReason{}
 	for _, r := range receipts {
 		for _, l := range r.Logs {
 			if l.Address == types.DexAddress && len(l.Topics) > 0 && l.Topics[0] == perptypes.TopicPerpFailedOrders {
-				if fs, err := perptypes.DecodePerpFailedOrders(l.Data); err == nil {
-					refused += len(fs)
+				if fs, err := perptypes.DecodePerpFailedOrders(l.Data); err == nil && len(fs) > 0 {
+					refused[r.TxHash] = fs[0].Reason // one order per setup tx
 				}
 			}
 		}
@@ -260,16 +260,18 @@ func RestBook(cli *ethclient.Client, accs []*account.Account, depth int) error {
 	if err != nil {
 		return fmt.Errorf("perp book: %w", err)
 	}
-	log.Printf("Perp book: rested %d order(s) per market over %d market(s); %d refused", depth, len(markets), refused)
+	log.Printf("Perp book: rested %d order(s) per market over %d market(s); %d refused", depth, len(markets), len(refused))
 	return nil
 }
 
 // RestTriggers places n entry triggers per market 2-8% from the reference,
-// at most TriggerBudget per account, and tracks them so the trigger TCs
-// rotate them out rather than overflow the node's per-account cap.
-func RestTriggers(cli *ethclient.Client, accs []*account.Account, n int) error {
+// at most TriggerBudget per account, and tracks the admitted ones so the
+// trigger TCs rotate them out rather than overflow the node's per-account cap.
+// It returns, per market, how many the node refused because the market had
+// reached its unreserved trigger cap (15,000).
+func RestTriggers(cli *ethclient.Client, accs []*account.Account, n int) (map[uint64]int, error) {
 	if total := n * len(markets); total > TriggerBudget*len(accs) {
-		return fmt.Errorf("perp triggers: %d triggers need %d accounts at %d each, have %d",
+		return nil, fmt.Errorf("perp triggers: %d triggers need %d accounts at %d each, have %d",
 			total, (total+TriggerBudget-1)/TriggerBudget, TriggerBudget, len(accs))
 	}
 	plans := make([][]planned, len(accs))
@@ -291,13 +293,120 @@ func RestTriggers(cli *ethclient.Client, accs []*account.Account, n int) error {
 	}
 	placed, refused, err := sendPlans(cli, accs, plans)
 	if err != nil {
-		return fmt.Errorf("perp triggers: %w", err)
+		return nil, fmt.Errorf("perp triggers: %w", err)
+	}
+	full := map[uint64]int{}
+	for acc, os := range placed {
+		for _, o := range os {
+			reason, ok := refused[o.ID]
+			if !ok {
+				TrackTrigger(acc.GetAddress(), o, 1)
+			} else if reason == perptypes.PerpFailTriggerCapExceeded {
+				full[o.Market]++
+			}
+		}
+	}
+	log.Printf("Perp triggers: placed %d per market over %d market(s); %d refused (%v at the market cap)",
+		n, len(markets), len(refused), full)
+	return full, nil
+}
+
+// closingSide is the side of an order that reduces pos.
+func (pos Position) closingSide() uint8 {
+	if pos.Long {
+		return SideSell
+	}
+	return SideBuy
+}
+
+// PositionTpsl builds a TP (tp) or SL 2-8% away that closes pos.
+func PositionTpsl(from *account.Account, pos Position, tp bool) (Order, *types.Transaction, error) {
+	m, _ := Lookup(pos.Market)
+	bps := FarBps()
+	if !pos.Long {
+		bps = -bps
+	}
+	tpslType := uint8(1)
+	if !tp {
+		tpslType, bps = 0, -bps
+	}
+	p := m.Away(bps)
+	tx, err := from.GenPerpPositionTpslTx(m.ID, pos.closingSide(), tpslType, p, p)
+	return Order{Market: m.ID, Side: pos.closingSide()}, tx, err
+}
+
+// RestPositionTpsl places n position TP/SLs per market, plus extra[market]
+// more, spread over the accounts holding a position there within what
+// TriggerBudget leaves each of them, and tracks the admitted ones. A funded
+// holder's TP/SL is the only placement a market admits between its 15,000
+// unreserved and 20,000 total triggers, so extra re-places the entry triggers
+// RestTriggers had refused at the unreserved cap: the market ends up with the
+// same total whichever order the slaves' preloads landed in.
+func RestPositionTpsl(cli *ethclient.Client, accs []*account.Account, n int, extra map[uint64]int) error {
+	owners := make([]common.Address, len(accs))
+	for i, acc := range accs {
+		owners[i] = acc.GetAddress()
+	}
+	plans, short := tpslPlans(owners, n, extra)
+	if short > 0 {
+		return fmt.Errorf("perp position TP/SL: %d short; the accounts holding positions lack trigger budget (%d each), add accounts or -perpPositionMarkets", short, TriggerBudget)
+	}
+	placed, refused, err := sendPlans(cli, accs, plans)
+	if err != nil {
+		return fmt.Errorf("perp position TP/SL: %w", err)
 	}
 	for acc, os := range placed {
 		for _, o := range os {
-			TrackTrigger(acc.GetAddress(), o, 1)
+			if _, ok := refused[o.ID]; !ok {
+				TrackTrigger(acc.GetAddress(), o, 1)
+			}
 		}
 	}
-	log.Printf("Perp triggers: placed %d per market over %d market(s); %d refused", n, len(markets), refused)
+	log.Printf("Perp position TP/SL: placed %d per market (+%v refilled) over %d market(s); %d refused",
+		n, extra, len(markets), len(refused))
 	return nil
+}
+
+// tpslPlans spreads RestPositionTpsl's TP/SLs round-robin over each market's
+// holders, at most the budget each has left, and says how many did not fit.
+func tpslPlans(owners []common.Address, n int, extra map[uint64]int) ([][]planned, int) {
+	type holder struct {
+		i   int
+		pos Position
+	}
+	room := make([]int, len(owners))
+	held := map[uint64][]holder{}
+	for i, owner := range owners {
+		room[i] = TriggerBudget - triggerSlots(owner)
+		for _, p := range positions[owner] {
+			held[p.Market] = append(held[p.Market], holder{i, p})
+		}
+	}
+	plans := make([][]planned, len(owners))
+	short := 0
+	for _, m := range markets {
+		want := n + extra[m.ID]
+		for progress := true; want > 0 && progress; {
+			progress = false
+			for _, h := range held[m.ID] {
+				if want == 0 {
+					break
+				}
+				if room[h.i] == 0 {
+					continue
+				}
+				pos, tp := h.pos, want%2 == 0
+				plans[h.i] = append(plans[h.i], planned{Order{Market: m.ID, Side: pos.closingSide()},
+					func(acc *account.Account) (*types.Transaction, error) {
+						_, tx, err := PositionTpsl(acc, pos, tp)
+						return tx, err
+					}})
+				room[h.i]--
+				want--
+				progress = true
+			}
+		}
+		short += want
+	}
+	return plans, short
 }

@@ -8,7 +8,6 @@ import (
 	"math/rand"
 
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/kaiachain/kaia-load-tester/klayslave/account"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpcommon"
 )
 
@@ -24,22 +23,6 @@ func Run() {
 		return
 	}
 	perpcommon.RunTrigger("SendPerpPositionTpslTx", from, 1, func() (perpcommon.Order, *types.Transaction, error) {
-		return Gen(from, ps[rand.Intn(len(ps))], rand.Intn(2) == 1)
+		return perpcommon.PositionTpsl(from, ps[rand.Intn(len(ps))], rand.Intn(2) == 1)
 	})
-}
-
-// Gen builds a TP (tp) or SL closing pos.
-func Gen(from *account.Account, pos perpcommon.Position, tp bool) (perpcommon.Order, *types.Transaction, error) {
-	m, _ := perpcommon.Lookup(pos.Market)
-	side, bps := perpcommon.SideSell, perpcommon.FarBps()
-	if !pos.Long {
-		side, bps = perpcommon.SideBuy, -bps
-	}
-	tpslType := uint8(1)
-	if !tp {
-		tpslType, bps = 0, -bps
-	}
-	p := m.Away(bps)
-	tx, err := from.GenPerpPositionTpslTx(m.ID, side, tpslType, p, p)
-	return perpcommon.Order{Market: m.ID, Side: side}, tx, err
 }
