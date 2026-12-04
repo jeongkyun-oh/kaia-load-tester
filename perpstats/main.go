@@ -82,6 +82,7 @@ type stats struct {
 	completed  uint64
 	liqByPhase map[uint8]uint64
 	adl        uint64
+	takeovers  uint64 // positions the backstop vault took over
 	decodeErrs uint64
 }
 
@@ -193,6 +194,8 @@ func (s *stats) addLog(topic common.Hash, data []byte, internal bool) {
 		}
 	case perptypes.TopicPerpADL:
 		s.adl++
+	case perptypes.TopicPerpBackstopAccepted:
+		s.takeovers++
 	}
 	if err != nil {
 		s.decodeErrs++
@@ -228,8 +231,8 @@ func (s *stats) String() string {
 	fmt.Fprintf(&b, "  auto-cancels user: %s  system: %s\n", s.rejectLine(false, true), s.rejectLine(true, true))
 	fmt.Fprintf(&b, "  fills=%d (liquidation=%d) triggered=%d canceled=%d completed=%d\n",
 		s.fills, s.liqFills, s.triggered, s.canceled, s.completed)
-	fmt.Fprintf(&b, "  liquidations market=%d vault=%d adl=%d adlLogs=%d",
-		s.liqByPhase[1], s.liqByPhase[2], s.liqByPhase[3], s.adl)
+	fmt.Fprintf(&b, "  liquidations market=%d vault=%d adl=%d adlLogs=%d takeovers=%d",
+		s.liqByPhase[1], s.liqByPhase[2], s.liqByPhase[3], s.adl, s.takeovers)
 	if s.decodeErrs > 0 {
 		fmt.Fprintf(&b, " decodeErrors=%d", s.decodeErrs)
 	}

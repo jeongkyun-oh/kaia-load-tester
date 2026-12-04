@@ -58,6 +58,7 @@ type Config struct {
 	vaultTokenId          string  // perp margin tokenId (default "2" = USDT)
 	vaultMarketCap        float64 // human units notional cap per market; 0 → leave unlimited
 	vaultMaxMarginUtilBps int     // margin utilization cap in BPS; 0 → leave unlimited
+	vaultBackstopAdminKey string  // DEX admin key; set → register the vault as liquidation backstop
 
 	chargeKLAYAmount  float64
 	chargeParallelNum int
@@ -137,6 +138,7 @@ func (cfg *Config) setConfigsFromFlag(ctx *cli.Context) {
 	cfg.vaultTokenId = ctx.String("vaultTokenId")
 	cfg.vaultMarketCap = ctx.Float64("vaultMarketCap")
 	cfg.vaultMaxMarginUtilBps = ctx.Int("vaultMaxMarginUtilBps")
+	cfg.vaultBackstopAdminKey = ctx.String("vaultBackstopAdminKey")
 
 	// Do not allow null richWalletPrivateKey
 	if cfg.richWalletPrivateKey == "" {
@@ -395,6 +397,8 @@ func (cfg *Config) GetVaultMaxMarginUtilBps() *big.Int {
 	return big.NewInt(int64(cfg.vaultMaxMarginUtilBps))
 }
 
+func (cfg *Config) GetVaultBackstopAdminKey() string { return cfg.vaultBackstopAdminKey }
+
 // humanToScaled converts a human decimal value to 18-decimal fixed-point.
 func humanToScaled(v float64) *big.Int {
 	f := new(big.Float).Mul(
@@ -469,6 +473,7 @@ var Flags = []cli.Flag{
 	cli.StringFlag{Name: "vaultTokenId", Value: "2", Usage: "perp margin tokenId for the vault (default 2 = USDT)"},
 	cli.Float64Flag{Name: "vaultMarketCap", Value: 1e12, Usage: "per-market notional cap (human USDT) set on the vault via setMarketRules; 0 → skip (unlimited, checkVaultLimits stays cheap)"},
 	cli.IntFlag{Name: "vaultMaxMarginUtilBps", Value: 10000, Usage: "vault margin utilization cap in BPS set via setMaxMarginUtilization (10000 = 100%, contract max); 0 → skip (unlimited)"},
+	cli.StringFlag{Name: "vaultBackstopAdminKey", Value: "", Usage: "hex key of a DEX admin; when set, deploy the vault (even without perpVaultMMTxTC) and register it as the chain's Phase-2 liquidation backstop. The registry holds one vault: use it on one slave only, on a chain with none registered"},
 }
 
 var BoomerFlags = []cli.Flag{

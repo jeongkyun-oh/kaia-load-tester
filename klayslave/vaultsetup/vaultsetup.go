@@ -5,8 +5,11 @@ import (
 	"crypto/ecdsa"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
+	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -16,6 +19,43 @@ import (
 )
 
 const permPerpOnly = uint8(1) // types.SessionPermPerpOnly
+
+// arbDexABI is the one ArbDex (0xcb) method the backstop setup calls.
+const arbDexABI = `[{"inputs":[{"name":"vault","type":"address"}],"name":"approveBackstopVault","outputs":[],"stateMutability":"nonpayable","type":"function"}]`
+
+// Backstop makes vault the chain's Phase-2 liquidation backstop: the owner
+// opts it in (its NAV must reach the chain's MinBackstopCapacity, 100k USDT by
+// default) and admin, a DEX admin, approves it. The registry holds one vault,
+// so do this on one slave per chain.
+func Backstop(cli *ethclient.Client, owner, admin *account.Account, vault common.Address) error {
+	v, err := vaultgen.NewPerpVault(vault, cli)
+	if err != nil {
+		return err
+	}
+	auth, err := owner.TransactOpts()
+	if err != nil {
+		return err
+	}
+	tx, err := v.EnableBackstop(auth)
+	if err != nil {
+		return fmt.Errorf("enableBackstop: %w", err)
+	}
+	if err := waitMined(cli, tx, "enableBackstop"); err != nil {
+		return err
+	}
+	parsed, err := abi.JSON(strings.NewReader(arbDexABI))
+	if err != nil {
+		return err
+	}
+	if auth, err = admin.TransactOpts(); err != nil {
+		return err
+	}
+	arbDex := bind.NewBoundContract(common.HexToAddress("0xcb"), parsed, cli, cli, cli)
+	if tx, err = arbDex.Transact(auth, "approveBackstopVault", vault); err != nil {
+		return fmt.Errorf("approveBackstopVault: %w", err)
+	}
+	return waitMined(cli, tx, "approveBackstopVault")
+}
 
 // waitMined polls until the tx receipt is available and status==success.
 func waitMined(cli *ethclient.Client, tx *types.Transaction, what string) error {

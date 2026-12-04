@@ -298,7 +298,9 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 		// perpVaultMMTxTC needs an on-chain PerpVault plus a set of registered executor
 		// session keys before it can run: deploy the vault, deposit owner margin into
 		// it, and register the executors, then hand the vault + keys to the TC.
-		if cfg.InTheTcList(perpVaultMMTxTC.Name) {
+		// A backstop run (L7 with vault) needs the vault even without its TC.
+		backstopKey := cfg.GetVaultBackstopAdminKey()
+		if cfg.InTheTcList(perpVaultMMTxTC.Name) || backstopKey != "" {
 			perpVaultMMTxTC.SetMarketId(mktId)
 			perpVaultMMTxTC.SetRefPrice(ref)
 			perpVaultMMTxTC.SetTickSize(tick)
@@ -322,6 +324,12 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 			}
 			perpVaultMMTxTC.SetVault(vault, execKeys)
 			log.Printf("PerpVault ready: vault=%s executors=%d", vault.Hex(), len(execKeys))
+			if backstopKey != "" {
+				if err := vaultsetup.Backstop(cfg.GetGCli(), owner, account.GetAccountFromKey(0, strings.TrimPrefix(backstopKey, "0x")), vault); err != nil {
+					log.Fatalf("PerpVault backstop: %v", err)
+				}
+				log.Printf("PerpVault is the liquidation backstop: vault=%s", vault.Hex())
+			}
 		}
 	}
 
