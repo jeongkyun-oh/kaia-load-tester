@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 )
 
 func TestPrices(t *testing.T) {
@@ -121,8 +122,29 @@ func TestOracleFeed(t *testing.T) {
 		t.Fatalf("Low after the feed moved -5%% = %s, want 94 (one tick under 95)", l)
 	}
 	bs := oracleBatches()
-	if len(bs) != 2 || len(bs[0]) != 64 || len(bs[1]) != 6 || bs[1][5].MarketID != 70 || bs[0][0].IndexPrice.Cmp(ScaleUp(95)) != 0 {
-		t.Fatalf("batches: %d [%d %d]", len(bs), len(bs[0]), len(bs[1]))
+	if bs[0][0].IndexPrice.Cmp(ScaleUp(95)) != 0 {
+		t.Fatalf("first fed price %s, want 95", bs[0][0].IndexPrice)
+	}
+	// Every batch must pass both node caps with a real (non-zero) submitter,
+	// and together the batches must carry the 70 markets once, in order. 64
+	// entries at price ~100 exceed the 4 KiB JSON cap, so the byte cap, not the
+	// entry count, must cut the first batch.
+	owner := common.HexToAddress("0x1111111111111111111111111111111111111111")
+	next := uint64(1)
+	for i, b := range bs {
+		raw, err := (&types.PerpOraclePriceBatchUpdateContext{L1Owner: owner, Entries: b}).Serialize()
+		if err != nil || len(raw) > types.MaxDexJSONSize || len(b) > types.MaxPerpOraclePriceBatchSize {
+			t.Fatalf("batch %d: %d entries, %d bytes, err %v", i, len(b), len(raw), err)
+		}
+		for _, e := range b {
+			if e.MarketID != next {
+				t.Fatalf("batch %d: market %d, want %d", i, e.MarketID, next)
+			}
+			next++
+		}
+	}
+	if next != 71 || len(bs[0]) >= types.MaxPerpOraclePriceBatchSize {
+		t.Fatalf("batches %d, first %d entries, markets covered %d", len(bs), len(bs[0]), next-1)
 	}
 }
 

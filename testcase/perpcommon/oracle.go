@@ -35,8 +35,8 @@ func (s Shock) offset(t time.Time, interval time.Duration) int64 {
 
 // RunOracle tracks the shock offset every interval, which every price helper
 // here follows, until the process exits. With a feeder it also sends every
-// configured market's index and CEX perp price at that offset, 64 markets per
-// 0x4D batch; feeder must be a registered oracle submitter and the only one
+// configured market's index and CEX perp price at that offset, in as many
+// 0x4D batches as the node's size caps need (see oracleBatches); feeder must be a registered oracle submitter and the only one
 // feeding these markets. Without one (nil) it only follows: run it on the
 // other slaves of a shock run, with the same At, so their orders stay inside
 // the price band.
@@ -69,18 +69,33 @@ func stepToward(cur, target, step int64) int64 {
 	return target
 }
 
-// oracleBatches prices every market at its fed price, split into batches of
-// at most types.MaxPerpOraclePriceBatchSize.
+// oracleBatches prices every market at its fed price, split into batches the
+// node accepts: at most types.MaxPerpOraclePriceBatchSize entries and a JSON
+// payload of at most types.MaxDexJSONSize bytes. The byte cap binds first
+// (about 45 entries at price 100), so a 64-market batch would be refused whole.
 func oracleBatches() [][]types.PerpOraclePriceBatchUpdateEntry {
 	var out [][]types.PerpOraclePriceBatchUpdateEntry
-	for i, m := range markets {
-		if i%types.MaxPerpOraclePriceBatchSize == 0 {
-			out = append(out, nil)
-		}
+	var cur []types.PerpOraclePriceBatchUpdateEntry
+	for _, m := range markets {
 		p := m.Away(0)
-		out[len(out)-1] = append(out[len(out)-1], types.PerpOraclePriceBatchUpdateEntry{
-			MarketID: m.ID, IndexPrice: p, CexPerpPrice: new(big.Int).Set(p),
-		})
+		e := types.PerpOraclePriceBatchUpdateEntry{MarketID: m.ID, IndexPrice: p, CexPerpPrice: new(big.Int).Set(p)}
+		next := append(cur, e)
+		if len(cur) > 0 && (len(next) > types.MaxPerpOraclePriceBatchSize || !fitsDexJSON(next)) {
+			out = append(out, cur)
+			next = []types.PerpOraclePriceBatchUpdateEntry{e}
+		}
+		cur = next
+	}
+	if len(cur) > 0 {
+		out = append(out, cur)
 	}
 	return out
+}
+
+// fitsDexJSON reports whether a 0x4D batch of entries stays within the node's
+// JSON payload cap. L1Owner is left zero: every address encodes to the same
+// length, so the size matches the feeder's real payload.
+func fitsDexJSON(entries []types.PerpOraclePriceBatchUpdateEntry) bool {
+	b, err := (&types.PerpOraclePriceBatchUpdateContext{Entries: entries}).Serialize()
+	return err == nil && len(b) <= types.MaxDexJSONSize
 }
