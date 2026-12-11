@@ -9,20 +9,23 @@ import (
 	"log"
 	"math/big"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/kaiachain/kaia-load-tester/klayslave/account"
 	"github.com/kaiachain/kaia-load-tester/klayslave/config"
 	"github.com/kaiachain/kaia-load-tester/klayslave/vaultsetup"
 	"github.com/kaiachain/kaia-load-tester/testcase"
-	"github.com/kaiachain/kaia-load-tester/testcase/perpHalfFillTxTC"
-	"github.com/kaiachain/kaia-load-tester/testcase/perpNoTradeTxTC"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpPositionTpslTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpTakerTxTC"
 	"github.com/kaiachain/kaia-load-tester/testcase/perpVaultMMTxTC"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpcommon"
 	"github.com/myzhan/boomer"
 	"github.com/urfave/cli"
 )
@@ -77,7 +80,27 @@ func RunAction(ctx *cli.Context) {
 	createTestAccGroupsAndPrepareContracts(cfg, accGrp)
 	tasks := cfg.GetExtendedTasks()
 	initializeTasks(cfg, accGrp, tasks)
+	if n := ctx.Int("standaloneUsers"); n > 0 {
+		runStandalone(n, toBoomerTasks(tasks))
+		return
+	}
 	boomer.Run(toBoomerTasks(tasks)...)
+}
+
+// runStandalone runs the tasks with n users and no locust master, printing
+// boomer's stats to the console, until SIGINT/SIGTERM. Meant for local smoke runs.
+func runStandalone(n int, tasks []*boomer.Task) {
+	b := boomer.NewStandaloneBoomer(n, float64(n))
+	b.AddOutput(boomer.NewConsoleOutput())
+	// Registered before Run, which blocks until Quit. Notify also re-enables
+	// SIGINT when the process was started in the background with it ignored.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sig
+		b.Quit()
+	}()
+	b.Run(tasks...)
 }
 
 // TODO-kaia-load-tester: remove global variables in the tc packages
@@ -92,11 +115,24 @@ func onlyPerpTCs(cfg *config.Config) bool {
 		return false
 	}
 	for _, name := range tcs {
-		if name != perpNoTradeTxTC.Name && name != perpHalfFillTxTC.Name && name != perpVaultMMTxTC.Name && name != perpTakerTxTC.Name {
+		if !isPerpTC(name) {
 			return false
 		}
 	}
 	return true
+}
+
+// isPerpTC reports whether a test case trades perps (every perp TC is named perp*).
+func isPerpTC(name string) bool { return strings.HasPrefix(name, "perp") }
+
+// anyPerpTC reports whether any enabled test case is a perp one.
+func anyPerpTC(cfg *config.Config) bool {
+	for _, name := range cfg.GetTcStrList() {
+		if isPerpTC(name) {
+			return true
+		}
+	}
+	return false
 }
 
 // createTestAccGroupsAndPrepareContracts do every init steps before task.Init
@@ -104,6 +140,28 @@ func onlyPerpTCs(cfg *config.Config) bool {
 func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.AccGroup) *account.Account {
 	if len(cfg.GetChargeValue().Bits()) == 0 {
 		return nil
+	}
+
+	// Feed before charging: orders and positions need a fresh oracle price, and
+	// other slaves sharing this chain wait for this log line before starting.
+	if anyPerpTC(cfg) {
+		ms, err := cfg.GetPerpMarkets()
+		if err != nil {
+			log.Fatalf("%v", err)
+		}
+		perpcommon.SetMarkets(ms)
+		log.Printf("Perp markets: %d (ids %v)", len(ms), perpMarketIDs(ms))
+		perpTakerTxTC.Size, perpTakerTxTC.SweepTicks = cfg.GetPerpTaker()
+		if key, interval, shock := cfg.GetPerpOracle(); key != "" {
+			feeder := account.GetAccountFromKey(0, strings.TrimPrefix(key, "0x"))
+			log.Printf("Perp oracle: feeding %d market(s) every %v from %s (shock %+d bps at %v)",
+				len(ms), interval, feeder.GetAddress().Hex(), shock.Bps, shock.At.Format(time.TimeOnly))
+			go perpcommon.RunOracle(cfg.GetGCli(), feeder, interval, shock)
+			time.Sleep(2 * interval)
+		} else if shock.Bps != 0 {
+			log.Printf("Perp oracle: following a %+d bps shock at %v", shock.Bps, shock.At.Format(time.TimeOnly))
+			go perpcommon.RunOracle(nil, nil, interval, shock)
+		}
 	}
 
 	// 1. Import global reservoir Account and create local reservoir account
@@ -188,27 +246,12 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 	// active account's spot wallet into its perp wallet so orders have order margin.
 	// Mirrors the spot token charging pre-work above; the accounts already hold USDT
 	// from it.
-	if cfg.InTheTcList(perpNoTradeTxTC.Name) || cfg.InTheTcList(perpHalfFillTxTC.Name) || cfg.InTheTcList(perpVaultMMTxTC.Name) || cfg.InTheTcList(perpTakerTxTC.Name) {
+	if anyPerpTC(cfg) {
 		mktId, ref, tick := cfg.GetPerpMarketId(), cfg.GetPerpRefPrice(), cfg.GetPerpTickSize()
-		if cfg.InTheTcList(perpNoTradeTxTC.Name) {
-			perpNoTradeTxTC.SetMarketId(mktId)
-			perpNoTradeTxTC.SetRefPrice(ref)
-			perpNoTradeTxTC.SetTickSize(tick)
-		}
-		if cfg.InTheTcList(perpHalfFillTxTC.Name) {
-			perpHalfFillTxTC.SetMarketId(mktId)
-			perpHalfFillTxTC.SetRefPrice(ref)
-			perpHalfFillTxTC.SetTickSize(tick)
-		}
-		if cfg.InTheTcList(perpTakerTxTC.Name) {
-			perpTakerTxTC.SetMarketId(mktId)
-			perpTakerTxTC.SetRefPrice(ref)
-			perpTakerTxTC.SetTickSize(tick)
-		}
 
-		// Generous margin so orders never exhaust available balance during a run.
-		// Must not exceed each account's charged USDT spot balance.
-		perpDepositAmount := new(big.Int).Mul(big.NewInt(1e9), big.NewInt(1e18))
+		// Generous by default so orders never exhaust available balance during a
+		// run. Must not exceed each account's charged USDT spot balance.
+		perpDepositAmount := cfg.GetPerpDepositAmount()
 		accs := accGrp.GetValidAccGrp()
 		log.Printf("Start perp-depositing USDT to %d test account(s)", len(accs))
 		var wg sync.WaitGroup
@@ -223,10 +266,41 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 		wg.Wait()
 		log.Printf("Finished perp-depositing USDT to %d test account(s)", len(accs))
 
+		if n := cfg.GetPerpPositionMarkets(); n > 0 {
+			perpcommon.PositionSize = cfg.GetPerpPositionSize()
+			if err := perpcommon.OpenPositions(cfg.GetGCli(), accs, n); err != nil {
+				log.Fatalf("%v", err)
+			}
+		} else if cfg.InTheTcList(perpPositionTpslTxTC.Name) {
+			log.Fatalf("%s needs -perpPositionMarkets >= 1", perpPositionTpslTxTC.Name)
+		}
+		if n := cfg.GetPerpBookDepth(); n > 0 {
+			if err := perpcommon.RestBook(cfg.GetGCli(), accs, n); err != nil {
+				log.Fatalf("%v", err)
+			}
+		}
+		var full map[uint64]int
+		if n := cfg.GetPerpTriggersPerMarket(); n > 0 {
+			var err error
+			if full, err = perpcommon.RestTriggers(cfg.GetGCli(), accs, n); err != nil {
+				log.Fatalf("%v", err)
+			}
+		}
+		if n := cfg.GetPerpPositionTpslPerMarket(); n > 0 {
+			if cfg.GetPerpPositionMarkets() == 0 {
+				log.Fatalf("-perpPositionTpslPerMarket needs -perpPositionMarkets >= 1")
+			}
+			if err := perpcommon.RestPositionTpsl(cfg.GetGCli(), accs, n, full); err != nil {
+				log.Fatalf("%v", err)
+			}
+		}
+
 		// perpVaultMMTxTC needs an on-chain PerpVault plus a set of registered executor
 		// session keys before it can run: deploy the vault, deposit owner margin into
 		// it, and register the executors, then hand the vault + keys to the TC.
-		if cfg.InTheTcList(perpVaultMMTxTC.Name) {
+		// A backstop run (L7 with vault) needs the vault even without its TC.
+		backstopKey := cfg.GetVaultBackstopAdminKey()
+		if cfg.InTheTcList(perpVaultMMTxTC.Name) || backstopKey != "" {
 			perpVaultMMTxTC.SetMarketId(mktId)
 			perpVaultMMTxTC.SetRefPrice(ref)
 			perpVaultMMTxTC.SetTickSize(tick)
@@ -250,12 +324,26 @@ func createTestAccGroupsAndPrepareContracts(cfg *config.Config, accGrp *account.
 			}
 			perpVaultMMTxTC.SetVault(vault, execKeys)
 			log.Printf("PerpVault ready: vault=%s executors=%d", vault.Hex(), len(execKeys))
+			if backstopKey != "" {
+				if err := vaultsetup.Backstop(cfg.GetGCli(), owner, account.GetAccountFromKey(0, strings.TrimPrefix(backstopKey, "0x")), vault); err != nil {
+					log.Fatalf("PerpVault backstop: %v", err)
+				}
+				log.Printf("PerpVault is the liquidation backstop: vault=%s", vault.Hex())
+			}
 		}
 	}
 
 	// Set SmartContractAddress value in each packages if needed
 	setSmartContractAddressPerPackage(accGrp)
 	return localReservoirAccount
+}
+
+func perpMarketIDs(ms []perpcommon.Market) []uint64 {
+	ids := make([]uint64, len(ms))
+	for i, m := range ms {
+		ids[i] = m.ID
+	}
+	return ids
 }
 
 func initializeTasks(cfg *config.Config, accGrp *account.AccGroup, tasks []*testcase.ExtendedTask) {

@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/kaiachain/kaia-load-tester/klayslave/account"
 	"github.com/kaiachain/kaia-load-tester/klayslave/clipool"
+	"github.com/kaiachain/kaia-load-tester/testcase/perpcommon"
 	"github.com/myzhan/boomer"
 )
 
@@ -24,7 +25,20 @@ const (
 )
 
 // takerTifs is the set of order types this TC randomly chooses from each Run.
-var takerTifs = []uint8{tifGTC, tifIOC, tifMarket}
+// A sweep leaves GTC out: its remainder would rest past the touch and shift
+// the levels every other perp TC prices against.
+var (
+	takerTifs = []uint8{tifGTC, tifIOC, tifMarket}
+	sweepTifs = []uint8{tifIOC, tifMarket}
+)
+
+// Size is the units of each taker order and SweepTicks how many ticks past
+// the touch it may fill (0 = the touch only), capped at the deepest level
+// perpcommon.RestBook rests at. Set them during setup, before Run.
+var (
+	Size       int64 = 1
+	SweepTicks int64
+)
 
 // Perp order side (see core/types dex_perp.go).
 const (
@@ -39,32 +53,7 @@ var (
 	cliPool  clipool.ClientPool
 
 	cursor uint32
-
-	// marketId / refPrice / tickSize mirror perpNoTradeTxTC; set from the shared
-	// -perpMarketId / -perpRefPrice / -perpTickSize flags in main.go.
-	marketId uint64 = 1
-	refPrice        = scaleUp(100)
-	tickSize        = scaleUp(1)
 )
-
-// SetMarketId overrides the target perp market id (from the -perpMarketId flag).
-func SetMarketId(id uint64) { marketId = id }
-
-// SetRefPrice overrides the reference (mark) price (from the -perpRefPrice flag).
-// Ignored when p is nil or non-positive.
-func SetRefPrice(p *big.Int) {
-	if p != nil && p.Sign() > 0 {
-		refPrice = p
-	}
-}
-
-// SetTickSize overrides the market's price tick (from the -perpTickSize flag).
-// Ignored when p is nil or non-positive.
-func SetTickSize(p *big.Int) {
-	if p != nil && p.Sign() > 0 {
-		tickSize = p
-	}
-}
 
 func Init(accs []*account.Account, endpoint string, _ *big.Int) {
 	endPoint = endpoint
@@ -83,16 +72,17 @@ func Init(accs []*account.Account, endpoint string, _ *big.Int) {
 	nAcc = len(accGrp)
 }
 
-// takerPrice returns a tick-aligned crossing price: a taker BUY posts one tick ABOVE the
-// aligned reference (lifting a resting ask at ref+tick), a taker SELL one tick BELOW
-// (hitting a resting bid at ref-tick). This is the opposite of the maker (perpNoTradeTxTC)
-// convention, so a taker order crosses the maker liquidity resting between the two levels.
-func takerPrice(side uint8) *big.Int {
-	refAligned := new(big.Int).Mul(new(big.Int).Div(refPrice, tickSize), tickSize)
+// takerPrice crosses the touch: a taker BUY posts one tick ABOVE the aligned
+// reference (lifting a resting ask there), a taker SELL one tick BELOW (hitting a
+// resting bid). This is the opposite of the maker (perpNoTradeTxTC) convention.
+// ticks > 0 reaches that many ticks further into the resting side, up to the
+// deepest level RestBook fills.
+func takerPrice(m perpcommon.Market, side uint8, ticks int64) *big.Int {
+	ticks = min(ticks, 1+m.BookLevels())
 	if side == sideBuy {
-		return new(big.Int).Add(refAligned, tickSize)
+		return m.RestingPrice(sideSell, ticks)
 	}
-	return new(big.Int).Sub(refAligned, tickSize)
+	return m.RestingPrice(sideBuy, ticks)
 }
 
 func Run() {
@@ -104,9 +94,15 @@ func Run() {
 
 	from := accGrp[atomic.AddUint32(&cursor, 1)%uint32(nAcc)]
 	side := uint8(rand.Intn(2))
-	tif := takerTifs[rand.Intn(len(takerTifs))]
-	price := takerPrice(side)
-	quantity := scaleUp(1)
+	tifs := takerTifs
+	if SweepTicks > 0 {
+		tifs = sweepTifs
+	}
+	tif := tifs[rand.Intn(len(tifs))]
+	m := perpcommon.Pick()
+	marketId := m.ID
+	price := takerPrice(m, side, SweepTicks)
+	quantity := perpcommon.ScaleUp(Size)
 
 	start := boomer.Now()
 	tx, err := from.GenNewPerpOrderTx(marketId, side, price, quantity, tif)
@@ -124,8 +120,4 @@ func Run() {
 		return
 	}
 	boomer.RecordSuccess("http", "SendPerpTakerTxTC to "+endPoint, elapsed, int64(10))
-}
-
-func scaleUp(x int64) *big.Int {
-	return new(big.Int).Mul(big.NewInt(x), big.NewInt(1e18))
 }
